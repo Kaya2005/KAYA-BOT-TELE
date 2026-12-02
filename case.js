@@ -1,159 +1,91 @@
 // ==========================================
-// FICHIER : case.js telegram 
+// FICHIER : case.js telegram (corrigé : autochannel)
 // Traitement séquentiel des commandes
 // ==========================================
 
-import {
-    getContentType
-} from "@whiskeysockets/baileys";
+import { getContentType } from "@whiskeysockets/baileys";
 
 import fs from "fs";
 import path from "path";
 
-import {
-    pathToFileURL
-} from "url";
+import { pathToFileURL } from "url";
 
 import chalk from "chalk";
 
 import decodeJid from "./setting/decodeJid.js";
 
-import checkAdminOrOwner from
-    "./setting/checkAdminOrOwner.js";
+import checkAdminOrOwner from "./setting/checkAdminOrOwner.js";
 
-import {
-    getSetting
-} from "./setting.js";
+import { getSetting } from "./setting.js";
 
-import {
-    getString
-} from "./setting/language.js";
+import { getString } from "./setting/language.js";
 
 // ==========================================
 // ANTI DELETE
 // ==========================================
 
-import {
-    storeMessage
-} from "./commands/antidelete.js";
+import { storeMessage } from "./commands/antidelete.js";
 
 // ==========================================
 // PATH
 // ==========================================
 
-const __dirname =
-    path.resolve();
+const __dirname = path.resolve();
 
 // ==========================================
 // COMMANDES
 // ==========================================
 
-export const commands =
-    new Map();
+export const commands = new Map();
 
-const commandsPath =
-    path.join(
-        __dirname,
-        "commands"
-    );
+const commandsPath = path.join(__dirname, "commands");
 
 // ==========================================
 // TRACKERS
 // ==========================================
 
-const presenceTracker =
-    new Map();
+const presenceTracker = new Map();
 
-const cooldownTracker =
-    new Map();
+const cooldownTracker = new Map();
 
-const chatbotCooldownTracker =
-    new Map();
+const chatbotCooldownTracker = new Map();
 
 // ==========================================
 // CHARGEMENT COMMANDES
 // ==========================================
 
-if (
-    fs.existsSync(
-        commandsPath
-    )
-) {
+if (fs.existsSync(commandsPath)) {
+    const commandFiles = fs
+        .readdirSync(commandsPath)
+        .filter(file => file.endsWith(".js"));
 
-    const commandFiles =
-        fs
-            .readdirSync(
-                commandsPath
-            )
-            .filter(
-                file =>
-                    file.endsWith(".js")
-            );
-
-    for (
-        const file
-        of commandFiles
-    ) {
-
+    for (const file of commandFiles) {
         try {
+            const fileUrl = pathToFileURL(
+                path.join(commandsPath, file)
+            ).href;
 
-            const fileUrl =
-                pathToFileURL(
-                    path.join(
-                        commandsPath,
-                        file
-                    )
-                ).href;
+            const cmdModule = await import(fileUrl);
 
-            const cmdModule =
-                await import(
-                    fileUrl
-                );
+            const cmd = cmdModule.default || cmdModule;
 
-            const cmd =
-                cmdModule.default ||
-                cmdModule;
-
-            if (
-                cmd?.name
-            ) {
-
-                commands.set(
-                    cmd.name.toLowerCase(),
-                    cmd
-                );
+            if (cmd?.name) {
+                commands.set(cmd.name.toLowerCase(), cmd);
             }
 
-            const cmdAliases =
-                cmd?.aliases ||
-                cmd?.alias;
+            const cmdAliases = cmd?.aliases || cmd?.alias;
 
-            if (
-                Array.isArray(
-                    cmdAliases
-                )
-            ) {
-
-                cmdAliases.forEach(
-                    alias => {
-
-                        if (alias) {
-
-                            commands.set(
-                                alias.toLowerCase(),
-                                cmd
-                            );
-                        }
+            if (Array.isArray(cmdAliases)) {
+                cmdAliases.forEach(alias => {
+                    if (alias) {
+                        commands.set(alias.toLowerCase(), cmd);
                     }
-                );
+                });
             }
 
         } catch (error) {
-
             console.error(
-                chalk.red(
-                    `[ERREUR] Impossible de charger ${file}:`
-                ),
+                chalk.red(`[ERREUR] Impossible de charger ${file}:`),
                 error
             );
         }
@@ -170,45 +102,63 @@ export default async function caseHandler(
     chatUpdate,
     store = null
 ) {
-
     try {
 
         // ==========================================
         // VALIDATION
+        // (les messages de chaîne @newsletter peuvent ne pas avoir de .message)
         // ==========================================
+
+        const isNewsletter = mek?.key?.remoteJid?.endsWith("@newsletter");
 
         if (
             !mek ||
-            !mek.message ||
             !mek.key ||
             !mek.key.id ||
-            mek.key.id.startsWith("BAE5")
+            mek.key.id.startsWith("BAE5") ||
+            (!mek.message && !isNewsletter)
         ) {
-
             return;
         }
 
-        const sender =
-            mek.sender;
+        const sender = mek.sender;
 
-        const from =
-            mek.key.remoteJid;
+        const from = mek.key.remoteJid;
 
         if (!from) {
             return;
         }
 
-        const isGroup =
-            from.endsWith("@g.us");
+        // ==========================================
+        // POSTS DE CHAÎNES : AUTOCHANNEL
+        // ==========================================
 
-        const ownerId =
-            kaya.user?.id
-                ? kaya.user.id
-                    .split(":")[0]
-                : "";
+        if (from.endsWith("@newsletter")) {
+            const autochannel = commands.get("autochannel");
 
-        const groupId =
-            from.split("@")[0];
+            if (
+                autochannel &&
+                typeof autochannel.listen === "function"
+            ) {
+                await autochannel
+                    .listen(kaya, mek, from)
+                    .catch(() => {});
+            }
+
+            return;
+        }
+
+        if (!mek.message) {
+            return;
+        }
+
+        const isGroup = from.endsWith("@g.us");
+
+        const ownerId = kaya.user?.id
+            ? kaya.user.id.split(":")[0]
+            : "";
+
+        const groupId = from.split("@")[0];
 
         // ==========================================
         // ANTI DELETE
@@ -219,21 +169,13 @@ export default async function caseHandler(
                 ownerId,
                 "antidelete",
                 false,
-                isGroup
-                    ? groupId
-                    : null
+                isGroup ? groupId : null
             )
         ) {
-
             try {
-
-                storeMessage(
-                    kaya,
-                    mek
-                );
+                storeMessage(kaya, mek);
 
             } catch (error) {
-
                 console.error(
                     "[ANTIDELETE STORE ERROR]:",
                     error
@@ -245,31 +187,16 @@ export default async function caseHandler(
         // STATUS
         // ==========================================
 
-        if (
-            from ===
-            "status@broadcast"
-        ) {
-
-            const autostatus =
-                commands.get(
-                    "autostatus"
-                );
+        if (from === "status@broadcast") {
+            const autostatus = commands.get("autostatus");
 
             if (
                 autostatus &&
-                typeof autostatus.detect ===
-                    "function"
+                typeof autostatus.detect === "function"
             ) {
-
                 await autostatus
-                    .detect(
-                        kaya,
-                        mek,
-                        from
-                    )
-                    .catch(
-                        () => {}
-                    );
+                    .detect(kaya, mek, from)
+                    .catch(() => {});
             }
 
             return;
@@ -279,17 +206,13 @@ export default async function caseHandler(
         // EXTRACTION TEXTE
         // ==========================================
 
-        const type =
-            getContentType(
-                mek.message
-            );
+        const type = getContentType(mek.message);
 
         let body = "";
 
         switch (type) {
 
             case "interactiveResponseMessage": {
-
                 const paramsJson =
                     mek.message
                         ?.interactiveResponseMessage
@@ -297,13 +220,8 @@ export default async function caseHandler(
                         ?.paramsJson;
 
                 if (paramsJson) {
-
                     try {
-
-                        const parsed =
-                            JSON.parse(
-                                paramsJson
-                            );
+                        const parsed = JSON.parse(paramsJson);
 
                         body =
                             parsed.id ||
@@ -312,7 +230,6 @@ export default async function caseHandler(
                             "";
 
                     } catch {
-
                         body = "";
                     }
                 }
@@ -321,66 +238,39 @@ export default async function caseHandler(
             }
 
             case "templateButtonReplyMessage":
-
                 body =
                     mek.message
                         ?.templateButtonReplyMessage
-                        ?.selectedId ||
-                    "";
-
+                        ?.selectedId || "";
                 break;
 
             case "buttonsResponseMessage":
-
                 body =
                     mek.message
                         ?.buttonsResponseMessage
-                        ?.selectedButtonId ||
-                    "";
-
+                        ?.selectedButtonId || "";
                 break;
 
             case "conversation":
-
-                body =
-                    mek.message
-                        ?.conversation ||
-                    "";
-
+                body = mek.message?.conversation || "";
                 break;
 
             case "extendedTextMessage":
-
                 body =
                     mek.message
                         ?.extendedTextMessage
-                        ?.text ||
-                    "";
-
+                        ?.text || "";
                 break;
 
             case "imageMessage":
-
-                body =
-                    mek.message
-                        ?.imageMessage
-                        ?.caption ||
-                    "";
-
+                body = mek.message?.imageMessage?.caption || "";
                 break;
 
             case "videoMessage":
-
-                body =
-                    mek.message
-                        ?.videoMessage
-                        ?.caption ||
-                    "";
-
+                body = mek.message?.videoMessage?.caption || "";
                 break;
 
             default:
-
                 body = "";
         }
 
@@ -394,169 +284,86 @@ export default async function caseHandler(
         let args = [];
 
         if (body) {
-
-            const trimmedBody =
-                body.trim();
+            const trimmedBody = body.trim();
 
             if (trimmedBody) {
+                const splitArgs = trimmedBody.split(/\s+/);
 
-                const splitArgs =
-                    trimmedBody.split(
-                        /\s+/
-                    );
+                const firstWord = splitArgs[0]?.toLowerCase() || "";
 
-                const firstWord =
-                    splitArgs[0]
-                        ?.toLowerCase() ||
-                    "";
+                const userPrefix = getSetting(
+                    ownerId,
+                    "prefix",
+                    "."
+                );
 
-                const userPrefix =
-                    getSetting(
-                        ownerId,
-                        "prefix",
-                        "."
-                    );
+                const isAllPrefixEnabled = Boolean(
+                    getSetting(ownerId, "allPrefix", false)
+                );
 
-                const isAllPrefixEnabled =
-                    Boolean(
-                        getSetting(
-                            ownerId,
-                            "allPrefix",
-                            false
-                        )
-                    );
+                const noPrefixEnabled = Boolean(
+                    getSetting(ownerId, "noPrefix", false)
+                );
 
-                const noPrefixEnabled =
-                    Boolean(
-                        getSetting(
-                            ownerId,
-                            "noPrefix",
-                            false
-                        )
-                    );
-
-                // ==========================================
                 // NO PREFIX
-                // ==========================================
-
-                if (
-                    noPrefixEnabled
-                ) {
-
-                    if (
-                        commands.has(
-                            firstWord
-                        )
-                    ) {
-
+                if (noPrefixEnabled) {
+                    if (commands.has(firstWord)) {
                         prefix = "";
-
-                        args =
-                            splitArgs;
-
-                        commandName =
-                            firstWord;
-
+                        args = splitArgs;
+                        commandName = firstWord;
                         isCommand = true;
                     }
                 }
 
-                // ==========================================
                 // PREFIX PERSONNALISÉ
-                // ==========================================
-
                 else if (
                     userPrefix &&
-                    trimmedBody.startsWith(
-                        userPrefix
-                    )
+                    trimmedBody.startsWith(userPrefix)
                 ) {
+                    prefix = userPrefix;
 
-                    prefix =
-                        userPrefix;
+                    const commandText = trimmedBody
+                        .slice(userPrefix.length)
+                        .trim();
 
-                    const commandText =
-                        trimmedBody
-                            .slice(
-                                userPrefix.length
-                            )
-                            .trim();
+                    args = commandText
+                        ? commandText.split(/\s+/)
+                        : [];
 
-                    args =
-                        commandText
-                            ? commandText.split(
-                                /\s+/
-                            )
-                            : [];
+                    const rawCmd = args[0]?.toLowerCase();
 
-                    const rawCmd =
-                        args[0]
-                            ?.toLowerCase();
-
-                    if (
-                        rawCmd &&
-                        commands.has(
-                            rawCmd
-                        )
-                    ) {
-
-                        commandName =
-                            rawCmd;
-
+                    if (rawCmd && commands.has(rawCmd)) {
+                        commandName = rawCmd;
                         isCommand = true;
                     }
                 }
 
-                // ==========================================
                 // TOUS LES PREFIX
-                // ==========================================
-
                 else if (
                     isAllPrefixEnabled &&
-                    /^[\p{Extended_Pictographic}\p{S}\p{P}]/u
-                        .test(
-                            trimmedBody
-                        )
+                    /^[\p{Extended_Pictographic}\p{S}\p{P}]/u.test(
+                        trimmedBody
+                    )
                 ) {
-
-                    const match =
-                        trimmedBody.match(
-                            /^[\p{Extended_Pictographic}\p{S}\p{P}]/u
-                        );
+                    const match = trimmedBody.match(
+                        /^[\p{Extended_Pictographic}\p{S}\p{P}]/u
+                    );
 
                     if (match) {
+                        prefix = match[0];
 
-                        prefix =
-                            match[0];
+                        const commandText = trimmedBody
+                            .slice(prefix.length)
+                            .trim();
 
-                        const commandText =
-                            trimmedBody
-                                .slice(
-                                    prefix.length
-                                )
-                                .trim();
+                        args = commandText
+                            ? commandText.split(/\s+/)
+                            : [];
 
-                        args =
-                            commandText
-                                ? commandText.split(
-                                    /\s+/
-                                )
-                                : [];
+                        const rawCmd = args[0]?.toLowerCase();
 
-                        const rawCmd =
-                            args[0]
-                                ?.toLowerCase();
-
-                        if (
-                            rawCmd &&
-                            commands.has(
-                                rawCmd
-                            )
-                        ) {
-
-                            commandName =
-                                rawCmd;
-
+                        if (rawCmd && commands.has(rawCmd)) {
+                            commandName = rawCmd;
                             isCommand = true;
                         }
                     }
@@ -574,31 +381,22 @@ export default async function caseHandler(
             "antitag",
             "antispam",
             "antistatus",
-            "antimention"
+            "antimention",
+            "antiporn"
         ];
 
-        let hasActiveUtility =
-            false;
+        let hasActiveUtility = false;
 
-        for (
-            const utilName
-            of utilsList
-        ) {
-
+        for (const utilName of utilsList) {
             if (
                 getSetting(
                     ownerId,
                     utilName,
                     false,
-                    isGroup
-                        ? groupId
-                        : null
+                    isGroup ? groupId : null
                 )
             ) {
-
-                hasActiveUtility =
-                    true;
-
+                hasActiveUtility = true;
                 break;
             }
         }
@@ -607,31 +405,24 @@ export default async function caseHandler(
         // AUTO REACT ACTIF ?
         // ==========================================
 
-        const isAutoReactActive =
-            Boolean(
-                getSetting(
-                    ownerId,
-                    "autoreact",
-                    false
-                )
-            );
+        const isAutoReactActive = Boolean(
+            getSetting(ownerId, "autoreact", false)
+        );
 
         // ==========================================
         // CHATBOT ACTIF ?
         // ==========================================
 
-        const chatbotMode =
-            getSetting(
-                ownerId,
-                "chatbot_mode",
-                "off"
-            );
+        const chatbotMode = getSetting(
+            ownerId,
+            "chatbot_mode",
+            "off"
+        );
 
-        const isChatbotActive =
-            chatbotMode !== "off";
+        const isChatbotActive = chatbotMode !== "off";
 
         // ==========================================
-        // VÉRIFICATION DES MODES TYPING ET RECORDING
+        // MODES TYPING ET RECORDING
         // ==========================================
 
         const isTypingActive = Boolean(
@@ -654,7 +445,6 @@ export default async function caseHandler(
             !isTypingActive &&
             !isRecordingActive
         ) {
-
             return;
         }
 
@@ -662,11 +452,7 @@ export default async function caseHandler(
         // CHATBOT
         // ==========================================
 
-        if (
-            !isCommand &&
-            isChatbotActive
-        ) {
-
+        if (!isCommand && isChatbotActive) {
             const isMedia = [
                 "imageMessage",
                 "videoMessage",
@@ -675,43 +461,25 @@ export default async function caseHandler(
                 "audioMessage"
             ].includes(type);
 
-            if (
-                !isMedia &&
-                body
-            ) {
-
-                const chatbotModule =
-                    commands.get(
-                        "chatbot"
-                    );
+            if (!isMedia && body) {
+                const chatbotModule = commands.get("chatbot");
 
                 if (
                     chatbotModule &&
-                    typeof chatbotModule.listen ===
-                        "function"
+                    typeof chatbotModule.listen === "function"
                 ) {
-
-                    const chatbotKey =
-                        `${ownerId}:${from}`;
+                    const chatbotKey = `${ownerId}:${from}`;
 
                     const lastChatbotMessage =
-                        chatbotCooldownTracker.get(
-                            chatbotKey
-                        ) || 0;
+                        chatbotCooldownTracker.get(chatbotKey) || 0;
 
-                    if (
-                        Date.now() -
-                        lastChatbotMessage >=
-                        4000
-                    ) {
-
+                    if (Date.now() - lastChatbotMessage >= 4000) {
                         chatbotCooldownTracker.set(
                             chatbotKey,
                             Date.now()
                         );
 
                         try {
-
                             await chatbotModule.listen(
                                 kaya,
                                 mek,
@@ -721,11 +489,9 @@ export default async function caseHandler(
                             );
 
                         } catch (error) {
-
                             console.error(
                                 "[CHATBOT ERROR]:",
-                                error?.message ||
-                                error
+                                error?.message || error
                             );
                         }
                     }
@@ -737,55 +503,32 @@ export default async function caseHandler(
         // PRÉSENCE (Typing / Recording)
         // ==========================================
 
-        const lastPresence =
-            presenceTracker.get(
-                from
-            ) || 0;
+        const lastPresence = presenceTracker.get(from) || 0;
 
         if (
             Math.random() > 0.4 &&
-            Date.now() -
-                lastPresence >
-                30000
+            Date.now() - lastPresence > 30000
         ) {
-
-            let presenceSent =
-                false;
+            let presenceSent = false;
 
             if (isTypingActive) {
-
                 await kaya
-                    .sendPresenceUpdate(
-                        "composing",
-                        from
-                    )
-                    .catch(
-                        () => {}
-                    );
+                    .sendPresenceUpdate("composing", from)
+                    .catch(() => {});
 
                 presenceSent = true;
             }
 
             if (isRecordingActive) {
-
                 await kaya
-                    .sendPresenceUpdate(
-                        "recording",
-                        from
-                    )
-                    .catch(
-                        () => {}
-                    );
+                    .sendPresenceUpdate("recording", from)
+                    .catch(() => {});
 
                 presenceSent = true;
             }
 
             if (presenceSent) {
-
-                presenceTracker.set(
-                    from,
-                    Date.now()
-                );
+                presenceTracker.set(from, Date.now());
             }
         }
 
@@ -793,30 +536,16 @@ export default async function caseHandler(
         // AUTO REACT
         // ==========================================
 
-        if (
-            isAutoReactActive
-        ) {
-
-            const autoReact =
-                commands.get(
-                    "autoreact"
-                );
+        if (isAutoReactActive) {
+            const autoReact = commands.get("autoreact");
 
             if (
                 autoReact &&
-                typeof autoReact.listen ===
-                    "function"
+                typeof autoReact.listen === "function"
             ) {
-
                 await autoReact
-                    .listen(
-                        kaya,
-                        mek,
-                        from
-                    )
-                    .catch(
-                        () => {}
-                    );
+                    .listen(kaya, mek, from)
+                    .catch(() => {});
             }
         }
 
@@ -824,10 +553,7 @@ export default async function caseHandler(
         // UTILITAIRES
         // ==========================================
 
-        if (
-            hasActiveUtility
-        ) {
-
+        if (hasActiveUtility) {
             await executeUtilities(
                 kaya,
                 mek,
@@ -851,83 +577,53 @@ export default async function caseHandler(
         // OWNER / SUDO
         // ==========================================
 
-        const status =
-            await checkAdminOrOwner(
-                kaya,
-                from,
-                sender
-            );
+        const status = await checkAdminOrOwner(
+            kaya,
+            from,
+            sender
+        );
 
-        const sudoList =
-            getSetting(
-                ownerId,
-                "sudo_list",
-                []
-            );
+        const sudoList = getSetting(ownerId, "sudo_list", []);
 
         const isSudo =
-            Array.isArray(
-                sudoList
-            ) &&
-            sudoList.includes(
-                sender
-            );
+            Array.isArray(sudoList) &&
+            sudoList.includes(sender);
 
         // ==========================================
         // MODE PRIVÉ
         // ==========================================
 
-        if (
-            !mek.key.fromMe
-        ) {
+        if (!mek.key.fromMe) {
+            const privateMode = getSetting(
+                ownerId,
+                "privateMode",
+                false
+            );
 
-            const privateMode =
-                getSetting(
-                    ownerId,
-                    "privateMode",
-                    false
-                );
+            const blockInbox = getSetting(
+                ownerId,
+                "blockInbox",
+                false
+            );
 
-            const blockInbox =
-                getSetting(
-                    ownerId,
-                    "blockInbox",
-                    false
-                );
+            const userPrefix = getSetting(
+                ownerId,
+                "prefix",
+                "."
+            );
 
-            const userPrefix =
-                getSetting(
-                    ownerId,
-                    "prefix",
-                    "."
-                );
-
-            const lowerBody =
-                body.toLowerCase();
+            const lowerBody = body.toLowerCase();
 
             const isPairCommand =
-                lowerBody.startsWith(
-                    `${userPrefix}pair`
-                ) ||
-                lowerBody.startsWith(
-                    "pair"
-                );
+                lowerBody.startsWith(`${userPrefix}pair`) ||
+                lowerBody.startsWith("pair");
 
             if (!isPairCommand) {
-
                 if (
                     privateMode ||
-                    (
-                        blockInbox &&
-                        !isGroup
-                    )
+                    (blockInbox && !isGroup)
                 ) {
-
-                    if (
-                        !status.isBotOwner &&
-                        !isSudo
-                    ) {
-
+                    if (!status.isBotOwner && !isSudo) {
                         return;
                     }
                 }
@@ -945,7 +641,6 @@ export default async function caseHandler(
                 false
             )
         ) {
-
             return;
         }
 
@@ -953,20 +648,15 @@ export default async function caseHandler(
         // RÉCUPÉRATION COMMANDE
         // ==========================================
 
-        const rawCommand =
-            args.shift();
+        const rawCommand = args.shift();
 
         if (!rawCommand) {
             return;
         }
 
-        const command =
-            rawCommand.toLowerCase();
+        const command = rawCommand.toLowerCase();
 
-        const cmd =
-            commands.get(
-                command
-            );
+        const cmd = commands.get(command);
 
         if (!cmd) {
             return;
@@ -981,16 +671,10 @@ export default async function caseHandler(
             !status.isBotOwner &&
             !isSudo
         ) {
-
             return await kaya.sendMessage(
                 from,
-                {
-                    text:
-                        getString(ownerId, 'ownerOnly')
-                },
-                {
-                    quoted: mek
-                }
+                { text: getString(ownerId, "ownerOnly") },
+                { quoted: mek }
             );
         }
 
@@ -998,20 +682,11 @@ export default async function caseHandler(
         // GROUP ONLY
         // ==========================================
 
-        if (
-            cmd.group &&
-            !isGroup
-        ) {
-
+        if (cmd.group && !isGroup) {
             return await kaya.sendMessage(
                 from,
-                {
-                    text:
-                        getString(ownerId, 'groupOnly')
-                },
-                {
-                    quoted: mek
-                }
+                { text: getString(ownerId, "groupOnly") },
+                { quoted: mek }
             );
         }
 
@@ -1019,20 +694,11 @@ export default async function caseHandler(
         // ADMIN ONLY
         // ==========================================
 
-        if (
-            cmd.admin &&
-            !status.isAdmin
-        ) {
-
+        if (cmd.admin && !status.isAdmin) {
             return await kaya.sendMessage(
                 from,
-                {
-                    text:
-                        getString(ownerId, 'adminOnly')
-                },
-                {
-                    quoted: mek
-                }
+                { text: getString(ownerId, "adminOnly") },
+                { quoted: mek }
             );
         }
 
@@ -1040,17 +706,9 @@ export default async function caseHandler(
         // ANTI FLOOD
         // ==========================================
 
-        const lastCommandTime =
-            cooldownTracker.get(
-                sender
-            ) || 0;
+        const lastCommandTime = cooldownTracker.get(sender) || 0;
 
-        if (
-            Date.now() -
-            lastCommandTime <
-            3000
-        ) {
-
+        if (Date.now() - lastCommandTime < 3000) {
             console.log(
                 chalk.yellow(
                     `[ANTI-FLOOD] Commande ${command} ignorée pour ${sender}`
@@ -1060,80 +718,43 @@ export default async function caseHandler(
             return;
         }
 
-        cooldownTracker.set(
-            sender,
-            Date.now()
-        );
+        cooldownTracker.set(sender, Date.now());
 
         // ==========================================
         // BOT ADMIN
         // ==========================================
 
-        if (
-            cmd.botAdmin
-        ) {
-
-            const metadata =
-                await kaya
-                    .groupMetadata(
-                        from
-                    )
-                    .catch(
-                        () => null
-                    );
+        if (cmd.botAdmin) {
+            const metadata = await kaya
+                .groupMetadata(from)
+                .catch(() => null);
 
             if (!metadata) {
-
                 return await kaya.sendMessage(
                     from,
-                    {
-                        text:
-                            getString(ownerId, 'errorOccurred')
-                    },
-                    {
-                        quoted: mek
-                    }
+                    { text: getString(ownerId, "errorOccurred") },
+                    { quoted: mek }
                 );
             }
 
-            const botNumber =
-                decodeJid(
-                    kaya.user.id
-                ).split("@")[0];
+            const botNumber = decodeJid(kaya.user.id).split("@")[0];
 
-            const botData =
-                metadata.participants.find(
-                    participant => {
+            const botData = metadata.participants.find(
+                participant => {
+                    const participantNumber = (
+                        participant.phoneNumber ||
+                        decodeJid(participant.id)
+                    ).split("@")[0];
 
-                        const participantNumber =
-                            (
-                                participant.phoneNumber ||
-                                decodeJid(
-                                    participant.id
-                                )
-                            ).split("@")[0];
+                    return participantNumber === botNumber;
+                }
+            );
 
-                        return (
-                            participantNumber ===
-                            botNumber
-                        );
-                    }
-                );
-
-            if (
-                !botData ||
-                botData.admin === null
-            ) {
-
+            if (!botData || botData.admin === null) {
                 return await kaya.sendMessage(
                     from,
-                    {
-                        text:
-                            getString(ownerId, 'botAdmin')
-                    },
-                    {
-                        quoted: mek
-                    }
+                    { text: getString(ownerId, "botAdmin") },
+                    { quoted: mek }
                 );
             }
         }
@@ -1143,19 +764,10 @@ export default async function caseHandler(
         // ==========================================
 
         console.log(
-            chalk.black(
-                chalk.bgWhite(
-                    "[ CMD ]"
-                )
-            ),
-            chalk.green(
-                command
-            ),
+            chalk.black(chalk.bgWhite("[ CMD ]")),
+            chalk.green(command),
             "from",
-            chalk.blue(
-                mek.pushName ||
-                from
-            )
+            chalk.blue(mek.pushName || from)
         );
 
         // ==========================================
@@ -1165,73 +777,41 @@ export default async function caseHandler(
         try {
             // Wrapper automatique pour forcer le reply (quoted: mek) si non spécifié
             const originalSendMessage = kaya.sendMessage.bind(kaya);
+
             kaya.sendMessage = async (jid, content, options = {}) => {
                 if (!options.quoted) {
                     options.quoted = mek;
                 }
+
                 return originalSendMessage(jid, content, options);
             };
 
-            if (
-                typeof cmd.execute ===
-                "function"
-            ) {
+            if (typeof cmd.execute === "function") {
+                await cmd.execute(kaya, mek, from, args, prefix);
 
-                await cmd.execute(
-                    kaya,
-                    mek,
-                    from,
-                    args,
-                    prefix
-                );
-
-            } else if (
-                typeof cmd.run ===
-                "function"
-            ) {
-
-                await cmd.run(
-                    kaya,
-                    mek,
-                    args,
-                    prefix
-                );
+            } else if (typeof cmd.run === "function") {
+                await cmd.run(kaya, mek, args, prefix);
             }
 
         } catch (cmdErr) {
-
             console.error(
-                chalk.red(
-                    `[ERREUR COMMANDE] (${command}):`
-                ),
-                cmdErr.stack ||
-                cmdErr
+                chalk.red(`[ERREUR COMMANDE] (${command}):`),
+                cmdErr.stack || cmdErr
             );
 
             await kaya
                 .sendMessage(
                     from,
-                    {
-                        text:
-                            getString(ownerId, 'errorOccurred')
-                    },
-                    {
-                        quoted: mek
-                    }
+                    { text: getString(ownerId, "errorOccurred") },
+                    { quoted: mek }
                 )
-                .catch(
-                    () => {}
-                );
+                .catch(() => {});
         }
 
     } catch (err) {
-
         console.error(
-            chalk.red(
-                "[ERROR case.js]:"
-            ),
-            err.stack ||
-            err
+            chalk.red("[ERROR case.js]:"),
+            err.stack || err
         );
     }
 }
@@ -1249,81 +829,35 @@ async function executeUtilities(
     groupId,
     isGroup
 ) {
-
     const utils = [
-
-        {
-            name: "antibot",
-            setting: "antibot"
-        },
-
-        {
-            name: "antilink",
-            setting: "antilink"
-        },
-
-        {
-            name: "antitag",
-            setting: "antitag"
-        },
-
-        {
-            name: "antispam",
-            setting: "antispam"
-        },
-
-        {
-            name: "antistatus",
-            setting: "antistatus"
-        },
-
-        {
-            name: "antimention",
-            setting: "antimention"
-        }
+        { name: "antibot", setting: "antibot" },
+        { name: "antilink", setting: "antilink" },
+        { name: "antitag", setting: "antitag" },
+        { name: "antispam", setting: "antispam" },
+        { name: "antistatus", setting: "antistatus" },
+        { name: "antimention", setting: "antimention" },
+        { name: "antiporn", setting: "antiporn" }
     ];
 
-    for (
-        const utilConf
-        of utils
-    ) {
-
-        const isEnabled =
-            getSetting(
-                ownerId,
-                utilConf.setting,
-                false,
-                isGroup
-                    ? groupId
-                    : null
-            );
+    for (const utilConf of utils) {
+        const isEnabled = getSetting(
+            ownerId,
+            utilConf.setting,
+            false,
+            isGroup ? groupId : null
+        );
 
         if (!isEnabled) {
             continue;
         }
 
-        const util =
-            commands.get(
-                utilConf.name
-            );
+        const util = commands.get(utilConf.name);
 
-        if (
-            util &&
-            typeof util.detect ===
-                "function"
-        ) {
-
+        if (util && typeof util.detect === "function") {
             try {
-
-                await util.detect(
-                    kaya,
-                    mek,
-                    from,
-                    body
-                );
+                await util.detect(kaya, mek, from, body);
 
             } catch (error) {
-
                 console.error(
                     `[UTILITY ERROR - ${utilConf.name}]:`,
                     error
