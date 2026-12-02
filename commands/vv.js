@@ -1,70 +1,97 @@
-import { downloadContentFromMessage } from '@whiskeysockets/baileys';
+// commands/vv.js
+// Reply to a view-once photo / video / voice note with .vv to get it as normal media
+import { downloadContentFromMessage, getContentType } from '@whiskeysockets/baileys';
+import { errorBox } from '../setting/theme.js';
+
+const getOwnerId = (kaya) =>
+    kaya.user?.id ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
+
+// Remove the wrappers WhatsApp puts around messages (view once, ephemeral...)
+function unwrap(m) {
+    for (let i = 0; i < 5; i++) {
+        const inner =
+            m?.ephemeralMessage?.message ||
+            m?.viewOnceMessage?.message ||
+            m?.viewOnceMessageV2?.message ||
+            m?.viewOnceMessageV2Extension?.message ||
+            m?.documentWithCaptionMessage?.message;
+        if (!inner) break;
+        m = inner;
+    }
+    return m;
+}
+
+// The message the user replied to
+function getQuoted(mek) {
+    const m = unwrap(mek.message);
+    const type = getContentType(m);
+    const ctx = m?.[type]?.contextInfo;
+    return unwrap(ctx?.quotedMessage);
+}
+
+function findMedia(q) {
+    if (q?.imageMessage) return { kind: 'image', msg: q.imageMessage };
+    if (q?.videoMessage) return { kind: 'video', msg: q.videoMessage };
+    if (q?.audioMessage) return { kind: 'audio', msg: q.audioMessage };
+    return null;
+}
+
+async function download(msg, kind) {
+    const stream = await downloadContentFromMessage(msg, kind);
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    return Buffer.concat(chunks);
+}
 
 export default {
     name: 'vv',
-    alias: ['v1', 'once'],
+    aliases: ['viewonce', 'readviewonce', 'rvo'],
+    description: '👁️ Open a view-once photo, video or voice note',
     category: 'Tools',
-    description: 'Allows viewing and saving a “view-once” image or video',
+    ownerOnly: true,
 
-    async execute(kaya, m, args) {
-        const chatId = m.chat;
+    async execute(kaya, mek, from, args, prefix) {
         try {
-            const quoted = m.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-            if (!quoted) {
-                return await kaya.sendMessage(
-                    chatId, 
-                    { text: '❌ Please reply to a view-once image or video.' }, 
-                    { quoted: m }
-                );
+            const quoted = getQuoted(mek);
+            const media = findMedia(quoted);
+
+            if (!media) {
+                return await kaya.sendMessage(from, {
+                    text: errorBox(`Reply to a view-once photo, video or voice note with ${prefix}vv\n\nTo receive it in your private chat: ${prefix}vv me`)
+                }, { quoted: mek });
             }
 
-            // IMAGE view-once
-            if (quoted.imageMessage?.viewOnce) {
-                const stream = await downloadContentFromMessage(quoted.imageMessage, 'image');
-                let buffer = Buffer.from([]);
-                for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
+            // ".vv me" sends the result to your own private chat instead of the current chat
+            const toMe = ['me', 'dm', 'pv'].includes(args[0]?.toLowerCase());
+            const target = toMe ? `${getOwnerId(kaya)}@s.whatsapp.net` : from;
 
-                return await kaya.sendMessage(
-                    chatId,
-                    {
-                        image: buffer,
-                        fileName: 'viewonce.jpg',
-                        caption: quoted.imageMessage.caption || ''
-                    },
-                    { quoted: m }
-                );
+            const buffer = await download(media.msg, media.kind);
+
+            if (!buffer.length) {
+                return await kaya.sendMessage(from, {
+                    text: errorBox('Could not download this media (it may have expired).')
+                }, { quoted: mek });
             }
 
-            // VIDEO view-once
-            if (quoted.videoMessage?.viewOnce) {
-                const stream = await downloadContentFromMessage(quoted.videoMessage, 'video');
-                let buffer = Buffer.from([]);
-                for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
+            const caption = media.msg.caption || '';
 
-                return await kaya.sendMessage(
-                    chatId,
-                    {
-                        video: buffer,
-                        fileName: 'viewonce.mp4',
-                        caption: quoted.videoMessage.caption || ''
-                    },
-                    { quoted: m }
-                );
+            if (media.kind === 'image') {
+                await kaya.sendMessage(target, { image: buffer, caption }, { quoted: mek });
+            } else if (media.kind === 'video') {
+                await kaya.sendMessage(target, { video: buffer, caption }, { quoted: mek });
+            } else {
+                await kaya.sendMessage(target, {
+                    audio: buffer,
+                    mimetype: media.msg.mimetype || 'audio/ogg; codecs=opus',
+                    ptt: Boolean(media.msg.ptt)
+                }, { quoted: mek });
             }
-
-            return await kaya.sendMessage(
-                chatId,
-                { text: '❌ The quoted message is not a view-once image or video.' },
-                { quoted: m }
-            );
 
         } catch (err) {
-            console.error('❌ viewonce command error:', err);
-            await kaya.sendMessage(
-                chatId,
-                { text: '❌ Unable to retrieve the view-once media.' },
-                { quoted: m }
-            );
+            console.error('❌ VV error:', err?.message || err);
+            await kaya.sendMessage(from, {
+                text: errorBox(`Could not open this media.\n${err?.message || ''}`.trim())
+            }, { quoted: mek }).catch(() => {});
         }
     }
 };

@@ -1,167 +1,488 @@
-// goodbye.js
 import fs from 'fs';
 import path from 'path';
 import { getContextInfo } from '../setting/contextInfo.js';
 import checkAdminOrOwner from '../setting/checkAdminOrOwner.js';
 import { getSetting, setSetting } from '../setting.js';
-import { usageBox, successBox, errorBox, boxMessage } from '../setting/theme.js';
-import { getString } from '../setting/language.js';
 
-const goodbyeCache = new Set();
-const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+const byeCache = new Set();
+
+const delayMs = (ms) =>
+    new Promise(resolve => setTimeout(resolve, ms));
+
+async function ensureByeInitialized(ownerId) {
+    try {
+        const initialized = getSetting(
+            ownerId,
+            'byeInitialized',
+            false
+        );
+
+        if (initialized) {
+            return;
+        }
+
+        await setSetting(
+            ownerId,
+            'byeInitialized',
+            true
+        );
+
+        await setSetting(
+            ownerId,
+            'byeAll',
+            'on'
+        );
+
+        console.log(
+            `[BYE] Première initialisation pour ${ownerId} : byeAll = ON`
+        );
+
+    } catch (e) {
+        console.error(
+            '[BYE] Initialization error:',
+            e
+        );
+    }
+}
 
 export default {
-    name: 'goodbye',
-    alias: ['au-revoir', 'bye'],
+
+    name: 'bye',
+
+    alias: [
+        'goodbye',
+        'aurevoir',
+        'leaver'
+    ],
+
     description: 'Manage goodbye messages',
+
     category: 'Group',
+
     ownerOnly: true,
 
-    async execute(kaya, mek, from, args, prefix) {
+    async execute(
+        kaya,
+        mek,
+        from,
+        args,
+        prefix
+    ) {
+
         try {
-            const status = await checkAdminOrOwner(kaya, from, mek.sender);
-            const ownerId = kaya.user?.id ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
+
+            const status =
+                await checkAdminOrOwner(
+                    kaya,
+                    from,
+                    mek.sender
+                );
 
             if (!status.isBotOwner) {
-                return kaya.sendMessage(from, { 
-                    text: errorBox(getString(ownerId, 'ownerOnly')), 
-                    contextInfo: getContextInfo(mek.sender) 
-                }, { quoted: mek });
+
+                return kaya.sendMessage(
+                    from,
+                    {
+                        text: '❌ Owner Only',
+                        contextInfo:
+                            getContextInfo(
+                                mek.sender
+                            )
+                    },
+                    {
+                        quoted: mek
+                    }
+                );
             }
-            
-            const rawAction = args[0]?.toLowerCase();
-            const groupId = from.split('@')[0];
 
-            // 🔄 MAPPING DES COMMANDES SELON LA LANGUE (FR/EN)
-            const actionMap = {
-                "on": "on",
-                "oui": "on",
-                "yes": "on",
+            const ownerId =
+                kaya.user.id
+                    .split(':')[0];
 
-                "off": "off",
-                "non": "off",
-                "no": "off",
+            const groupId =
+                from.split('@')[0];
 
-                "all": "all",
-                "tout": "all",
+            await ensureByeInitialized(
+                ownerId
+            );
 
-                "alloff": "alloff",
-                "toutoff": "alloff",
-
-                "status": "status",
-                "statut": "status"
-            };
-
-            const action = actionMap[rawAction];
+            const action =
+                args
+                    .map(a =>
+                        a.toLowerCase()
+                    )
+                    .join(' ');
 
             if (!action) {
-                const usageContent = 
-                    `• \`${prefix}bye on / oui\` *(${getString(ownerId, 'goodbyeUsageCurrent')})*\n` +
-                    `• \`${prefix}bye off / non\` *(${getString(ownerId, 'goodbyeUsageCurrent')})*\n` +
-                    `• \`${prefix}bye all / tout\` *(${getString(ownerId, 'goodbyeUsageGlobal')})*\n` +
-                    `• \`${prefix}bye alloff\` *(${getString(ownerId, 'goodbyeUsageDisableGlobal')})*\n` +
-                    `• \`${prefix}bye status / statut\``;
 
-                return kaya.sendMessage(from, { 
-                    text: boxMessage(getString(ownerId, 'goodbyeSettingsTitle'), usageContent, '⚙️'), 
-                    contextInfo: getContextInfo(mek.sender) 
-                }, { quoted: mek });
+                return kaya.sendMessage(
+                    from,
+                    {
+                        text:
+`⚙️ *GOODBYE SETTINGS*
+
+${prefix}bye on
+${prefix}bye off
+${prefix}bye all
+${prefix}bye all off
+${prefix}bye status`,
+                        contextInfo:
+                            getContextInfo(
+                                mek.sender
+                            )
+                    },
+                    {
+                        quoted: mek
+                    }
+                );
             }
 
-            if (action === "on") { 
-                setSetting(ownerId, 'goodbyeEnabled', true, groupId); 
-                return kaya.sendMessage(from, { 
-                    text: successBox(getString(ownerId, 'goodbyeGroupEnabled')), 
-                    contextInfo: getContextInfo(mek.sender) 
-                }, { quoted: mek }); 
-            }
-            if (action === "off") { 
-                setSetting(ownerId, 'goodbyeEnabled', false, groupId); 
-                return kaya.sendMessage(from, { 
-                    text: errorBox(getString(ownerId, 'goodbyeGroupDisabled')), 
-                    contextInfo: getContextInfo(mek.sender) 
-                }, { quoted: mek }); 
-            }
-            if (action === "all") {
-                setSetting(ownerId, 'goodbyeAll', true);
-                return kaya.sendMessage(from, { 
-                    text: successBox(getString(ownerId, 'goodbyeGlobalEnabled')), 
-                    contextInfo: getContextInfo(mek.sender) 
-                }, { quoted: mek });
-            }
-            if (action === "alloff") {
-                setSetting(ownerId, 'goodbyeAll', false);
-                return kaya.sendMessage(from, { 
-                    text: errorBox(getString(ownerId, 'goodbyeGlobalDisabled')), 
-                    contextInfo: getContextInfo(mek.sender) 
-                }, { quoted: mek });
-            }
-            if (action === "status") {
-                const isEnabled = getSetting(ownerId, 'goodbyeEnabled', false, groupId);
-                const isAll = getSetting(ownerId, 'goodbyeAll', false);
-                
-                const statusContent = 
-                    `• *${getString(ownerId, 'goodbyeLocalLabel')} :* ${isEnabled ? getString(ownerId, 'mode_on') : getString(ownerId, 'mode_off')}\n` +
-                    `• *${getString(ownerId, 'goodbyeGlobalLabel')} :* ${isAll ? getString(ownerId, 'mode_on') : getString(ownerId, 'mode_off')}`;
+            if (action === 'on') {
 
-                return kaya.sendMessage(from, { 
-                    text: boxMessage(getString(ownerId, 'goodbyeStatusTitle'), statusContent, '📊'), 
-                    contextInfo: getContextInfo(mek.sender) 
-                }, { quoted: mek });
+                await setSetting(
+                    ownerId,
+                    'byeEnabled',
+                    true,
+                    groupId
+                );
+
+                return kaya.sendMessage(
+                    from,
+                    {
+                        text:
+                            '✅ Bye message enabled for this group.',
+                        contextInfo:
+                            getContextInfo(
+                                mek.sender
+                            )
+                    },
+                    {
+                        quoted: mek
+                    }
+                );
             }
-        } catch (e) { 
-            console.error('❌ goodbye.js error:', e); 
+
+            if (action === 'off') {
+
+                await setSetting(
+                    ownerId,
+                    'byeEnabled',
+                    false,
+                    groupId
+                );
+
+                await setSetting(
+                    ownerId,
+                    'byeAll',
+                    'off'
+                );
+
+                return kaya.sendMessage(
+                    from,
+                    {
+                        text:
+                            '❌ Bye message disabled completely (Local & Global off).',
+                        contextInfo:
+                            getContextInfo(
+                                mek.sender
+                            )
+                    },
+                    {
+                        quoted: mek
+                    }
+                );
+            }
+
+            if (action === 'all') {
+
+                await setSetting(
+                    ownerId,
+                    'byeAll',
+                    'on'
+                );
+
+                return kaya.sendMessage(
+                    from,
+                    {
+                        text:
+                            '✅ Bye message enabled globally for all your groups.',
+                        contextInfo:
+                            getContextInfo(
+                                mek.sender
+                            )
+                    },
+                    {
+                        quoted: mek
+                    }
+                );
+            }
+
+            if (action === 'all off') {
+
+                await setSetting(
+                    ownerId,
+                    'byeAll',
+                    'off'
+                );
+
+                return kaya.sendMessage(
+                    from,
+                    {
+                        text:
+                            '❌ Bye message disabled globally for all your groups.',
+                        contextInfo:
+                            getContextInfo(
+                                mek.sender
+                            )
+                    },
+                    {
+                        quoted: mek
+                    }
+                );
+            }
+
+            if (action === 'status') {
+
+                const isLocalEnabled =
+                    getSetting(
+                        ownerId,
+                        'byeEnabled',
+                        false,
+                        groupId
+                    );
+
+                const isAll =
+                    getSetting(
+                        ownerId,
+                        'byeAll',
+                        'off'
+                    );
+
+                const initialized =
+                    getSetting(
+                        ownerId,
+                        'byeInitialized',
+                        false
+                    );
+
+                return kaya.sendMessage(
+                    from,
+                    {
+                        text:
+`📊 *GOODBYE STATUS*
+
+Local: ${isLocalEnabled ? 'ON' : 'OFF'}
+Global (All): ${String(isAll).toUpperCase()}
+Initialized: ${initialized ? 'YES' : 'NO'}`,
+                        contextInfo:
+                            getContextInfo(
+                                mek.sender
+                            )
+                    },
+                    {
+                        quoted: mek
+                    }
+                );
+            }
+
+        } catch (e) {
+
+            console.error(
+                'Bye command error:',
+                e
+            );
         }
     },
 
-    async participantUpdate(kaya, update) {
+    async participantUpdate(
+        kaya,
+        update
+    ) {
+
         try {
-            if (update.action !== "remove" && update.action !== "leave") return;
-            
-            const from = update.id;
-            const groupId = from.split('@')[0];
-            const ownerId = kaya.user?.id ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
-            
-            const isEnabled = getSetting(ownerId, 'goodbyeEnabled', false, groupId) || getSetting(ownerId, 'goodbyeAll', false);
-            if (!isEnabled) return;
 
-            const metadata = await kaya.groupMetadata(from).catch(() => ({}));
-            const groupName = metadata.subject || "this group";
-            const memberCount = metadata.participants ? metadata.participants.length : 0;
-            const creationDate = metadata.creation ? new Date(metadata.creation * 1000).toLocaleDateString() : getString(ownerId, 'goodbyeUnknownDate');
-
-            let ppUrl;
-            try {
-                ppUrl = await kaya.profilePictureUrl(from, 'image');
-            } catch {
-                ppUrl = 'https://telegra.ph/file/24fa902ead26340f3df2c.png';
+            // Intercepte les départs du groupe
+            if (
+                update.action !== 'remove' &&
+                update.action !== 'leave'
+            ) {
+                return;
             }
 
-            for (let user of update.participants) {
-                const userId = typeof user === 'string' ? user : user.id;
-                if (goodbyeCache.has(userId)) continue;
-                goodbyeCache.add(userId);
-                setTimeout(() => goodbyeCache.delete(userId), 30000);
+            const from =
+                update.id;
 
-                await delay(2000);
+            const groupId =
+                from.split('@')[0];
 
-                const msg = `
-▉ \`GOODBYE\` ▉
+            const ownerId =
+                kaya.user.id
+                    .split(':')[0];
+
+            await ensureByeInitialized(
+                ownerId
+            );
+
+            const isAll =
+                getSetting(
+                    ownerId,
+                    'byeAll',
+                    'off'
+                );
+
+            let isEnabled = false;
+
+            if (isAll === 'on') {
+
+                isEnabled = true;
+
+            } else {
+
+                isEnabled =
+                    getSetting(
+                        ownerId,
+                        'byeEnabled',
+                        false,
+                        groupId
+                    );
+            }
+
+            if (!isEnabled) {
+                return;
+            }
+
+            const metadata =
+                await kaya
+                    .groupMetadata(from)
+                    .catch(() => ({}));
+
+            const groupName =
+                metadata.subject ||
+                'this group';
+
+            const memberCount =
+                metadata.participants
+                    ? metadata
+                        .participants
+                        .length
+                    : 0;
+
+            for (
+                const user
+                of update.participants
+            ) {
+
+                const userId =
+                    typeof user === 'string'
+                        ? user
+                        : user.id;
+
+                if (!userId) {
+                    continue;
+                }
+
+                if (
+                    byeCache.has(
+                        userId
+                    )
+                ) {
+                    continue;
+                }
+
+                byeCache.add(
+                    userId
+                );
+
+                setTimeout(
+                    () => {
+                        byeCache.delete(
+                            userId
+                        );
+                    },
+                    30000
+                );
+
+                const randomDelay =
+                    Math.floor(
+                        Math.random() *
+                        1000
+                    ) + 4000;
+
+                await delayMs(
+                    randomDelay
+                );
+
+                const userNumber =
+                    userId.split('@')[0];
+
+                const userTag =
+                    `@${userNumber}`;
+
+                const byeMessage =
+`👋 Goodbye from ${groupName} !
 ▰▰▰▰▰▰▰▰▰▰
-➠ ${getString(ownerId, 'goodbyeUserLabel')}: @${userId.split("@")[0]}
-➠ ${getString(ownerId, 'goodbyeGroupLabel')}: ${groupName}
-➠ ${getString(ownerId, 'goodbyeMembersLabel')}: ${memberCount}
-➠ ${getString(ownerId, 'goodbyeCreatedLabel')}: ${creationDate}
-______________________`.trim();
+➠ ʀᴇᴍᴀɪɴɪɴɢ ᴍᴇᴍʙᴇʀs : ${memberCount}
+╭▰▰▰▰▰▰▰◈
+┆❏ ᴜsᴇʀ : ${userTag}
+╰▰▰▰▰▰▰▰◈
+вoт: https://kaya-bot-drab.vercel.app/
+`.trim();
 
-                // Envoi normal sans reply
-                await kaya.sendMessage(from, { 
-                    image: { url: ppUrl },
-                    caption: msg, 
-                    mentions: [userId],
-                    contextInfo: getContextInfo(ownerId + '@s.whatsapp.net') 
-                });
+                const sendPayload = {
+                    mentions: [
+                        userId
+                    ],
+
+                    contextInfo:
+                        getContextInfo(
+                            ownerId +
+                            '@s.whatsapp.net'
+                        )
+                };
+
+                // 1. Essayer de récupérer la photo de profil de la personne qui quitte
+                let profilePicUrl = null;
+                try {
+                    profilePicUrl = await kaya.profilePictureUrl(userId, 'image');
+                } catch (err) {
+                    // Ignoré si l'utilisateur n'a pas de photo ou confidentialité activée
+                }
+
+                if (profilePicUrl) {
+                    sendPayload.image = { url: profilePicUrl };
+                    sendPayload.caption = byeMessage;
+                } else {
+                    // 2. Fallback sur le logo local sécurisé si la photo est introuvable
+                    let logoBuffer = null;
+                    try {
+                        const logoPath = path.join(process.cwd(), 'setting', 'logo.png');
+                        if (fs.existsSync(logoPath)) {
+                            logoBuffer = fs.readFileSync(logoPath);
+                        }
+                    } catch (logoErr) {
+                        console.error('[BYE] Erreur lecture logo local :', logoErr);
+                    }
+
+                    if (logoBuffer) {
+                        sendPayload.image = logoBuffer;
+                        sendPayload.caption = byeMessage;
+                    } else {
+                        sendPayload.text = byeMessage;
+                    }
+                }
+
+                await kaya.sendMessage(
+                    from,
+                    sendPayload
+                );
             }
-        } catch (e) { /* silent */ }
+
+        } catch (e) {
+
+            console.error(
+                'Bye participantUpdate error:',
+                e
+            );
+        }
     }
 };
