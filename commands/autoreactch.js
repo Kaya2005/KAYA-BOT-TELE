@@ -16,7 +16,7 @@ export default {
     async execute(kaya, mek, from, args, prefix) {
         try {
             const ownerId = kaya.user?.id ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
-            const inputLink = args[0]; // Le lien de l'actu ex: https://whatsapp.com/channel/CODE/ID
+            const inputLink = args[0]; // Le lien de l'actu ex: https://whatsapp.com/channel/.../104
 
             if (!inputLink || !inputLink.includes('whatsapp.com/channel/')) {
                 const usageContent = 
@@ -30,43 +30,33 @@ export default {
                 }, { quoted: mek });
             }
 
-            // Nettoyage et découpage propre du lien
-            const cleanLink = inputLink.trim();
-            const urlObj = new URL(cleanLink.startsWith('http') ? cleanLink : `https://${cleanLink}`);
-            const pathSegments = urlObj.pathname.split('/').filter(Boolean); 
-            // pathSegments devrait contenir ['channel', 'CODE', 'ID']
+            // Extraction de l'ID du message à la fin du lien (ex: /104 -> 104)
+            const parts = inputLink.split('/');
+            const messageId = parts[parts.length - 1];
 
-            const channelCode = pathSegments[1]; // Le code d'invitation de la chaîne
-            const messageId = pathSegments[2];   // L'ID numérique du message
-
-            if (!channelCode || !messageId || isNaN(messageId)) {
+            // Extraction du code de la chaîne (ex: 0029Vb8GO1G9hXFAF1Taqr0q)
+            // Sur WhatsApp, le JID d'une chaîne utilise souvent un format interne, 
+            // mais on peut tenter de résoudre ou d'utiliser directement le lien si géré par Baileys,
+            // ou cibler le chat actuel si vous êtes dans la chaîne.
+            
+            if (!messageId || isNaN(messageId)) {
                 return kaya.sendMessage(from, { 
-                    text: errorBox('Lien invalide. Assurez-vous d\'utiliser le lien complet de l\'actualité.') 
+                    text: errorBox('Lien invalide. Impossible de trouver l\'identifiant de l\'actualité à la fin du lien.') 
                 }, { quoted: mek });
             }
 
-            await kaya.sendMessage(from, { text: successBox(`⏳ Résolution et ciblage de la chaîne pour l'actualité ID : ${messageId}...`) }, { quoted: mek });
+            await kaya.sendMessage(from, { text: successBox(`⏳ Recherche et ciblage de l'actualité ID : ${messageId}...`) }, { quoted: mek });
 
+            // Petit délai de sécurité
             await delay(1000);
 
-            // 📌 Étape clé : Obtenir le JID de la newsletter à partir du code d'invitation
-            let targetJid = from;
-            if (!targetJid.endsWith('@newsletter')) {
-                try {
-                    const newsletterInfo = await kaya.newsletterMetadata("invite", channelCode);
-                    if (newsletterInfo && newsletterInfo.id) {
-                        targetJid = newsletterInfo.id;
-                    } else {
-                        targetJid = `${channelCode}@newsletter`;
-                    }
-                } catch (e) {
-                    // Fallback si la métadonnée échoue
-                    targetJid = `${channelCode}@newsletter`;
-                }
-            }
-
+            // Pour réagir à une publication spécifique via son ID numérique dans la chaîne où l'on se trouve :
             const emoji = getRandomEmoji();
             
+            // Construction de la clé spécifique pour l'actualité ciblée
+            // Note: Les IDs de messages de chaînes nécessitent parfois le JID complet de la newsletter
+            const targetJid = from.endsWith('@newsletter') ? from : `${parts[4]}@newsletter`;
+
             const reactionKey = {
                 remoteJid: targetJid,
                 id: messageId,

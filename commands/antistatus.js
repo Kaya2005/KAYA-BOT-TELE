@@ -1,118 +1,122 @@
+// antistatus.js
 import { getSetting, setSetting } from "../setting.js";
 import { boxMessage, errorBox, successBox } from "../setting/theme.js";
 
 const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
+const getOwnerId = (kaya) =>
+  kaya.user?.id ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
+
+// Detects a "status that mentions the group" message (recursive scan)
+function isGroupStatusMention(mek) {
+  const seen = new Set();
+
+  const scan = (obj, depth = 0) => {
+    if (!obj || typeof obj !== "object" || depth > 4 || seen.has(obj)) return false;
+    seen.add(obj);
+
+    for (const k of Object.keys(obj)) {
+      if (/statusmention|groupstatus/i.test(k)) return true;
+      if (scan(obj[k], depth + 1)) return true;
+    }
+    return false;
+  };
+
+  return scan(mek.message);
+}
+
 export default {
   name: "antistatus",
-  description: "Anti-group status system",
+  description: "Deletes statuses that mention the group",
   category: "Group",
   group: true,
   admin: true,
   botAdmin: true,
 
   async execute(kaya, mek, from, args, prefix) {
-    const action = args[0]?.toLowerCase();
-    const groupId = from.split('@')[0];
-    const ownerId = kaya.user.id.split(':')[0];
+    try {
+      const ownerId = getOwnerId(kaya);
+      const groupId = from.split('@')[0];
 
-    if (!["on", "off", "delete", "warn", "kick", "status"].includes(action)) {
-      const menuContent = 
-        `• \`${prefix}antistatus on\` *(ᴅᴇғᴀᴜʟᴛ: ᴡᴀʀɴ)*\n` +
-        `• \`${prefix}antistatus delete\`\n` +
-        `• \`${prefix}antistatus warn\`\n` +
-        `• \`${prefix}antistatus kick\`\n` +
-        `• \`${prefix}antistatus off\`\n` +
-        `• \`${prefix}antistatus status\``;
+      // English commands (French aliases kept for compatibility)
+      const actionMap = {
+        on: "delete", yes: "delete", delete: "delete",
+        oui: "delete", supprimer: "delete",
+        kick: "kick", expulser: "kick",
+        off: "off", no: "off", non: "off",
+        status: "status", statut: "status"
+      };
 
-      return await kaya.sendMessage(from, { 
-        text: boxMessage('anti-status menu', menuContent, '📢') 
+      const action = actionMap[args[0]?.toLowerCase()];
+
+      if (!action) {
+        const menu =
+          `• \`${prefix}antistatus on\` *(delete status mentions)*\n` +
+          `• \`${prefix}antistatus kick\` *(delete + remove sender)*\n` +
+          `• \`${prefix}antistatus off\` *(disable)*\n` +
+          `• \`${prefix}antistatus status\` *(current state)*`;
+        return await kaya.sendMessage(from, {
+          text: boxMessage("ANTI STATUS MENTION", menu, '🛡️')
+        }, { quoted: mek });
+      }
+
+      if (action === "status") {
+        const enabled = getSetting(ownerId, "antistatus", false, groupId);
+        const mode = getSetting(ownerId, "antistatusMode", "delete", groupId);
+        const content = enabled
+          ? `• *Status:* ✅ Enabled\n• *Mode:* ${mode === "kick" ? "Delete + Remove" : "Delete"}`
+          : `• *Status:* ❌ Disabled`;
+        return await kaya.sendMessage(from, {
+          text: boxMessage("ANTI STATUS MENTION", content, '📊')
+        }, { quoted: mek });
+      }
+
+      if (action === "off") {
+        setSetting(ownerId, "antistatus", false, groupId);
+        return await kaya.sendMessage(from, {
+          text: boxMessage("ANTI STATUS MENTION", "Protection disabled.", '❌')
+        }, { quoted: mek });
+      }
+
+      setSetting(ownerId, "antistatus", true, groupId);
+      setSetting(ownerId, "antistatusMode", action, groupId);
+
+      await kaya.sendMessage(from, {
+        text: successBox(
+          `Anti status mention enabled\n*${action === "kick" ? "Delete + Remove" : "Delete"}*`
+        )
       }, { quoted: mek });
+
+    } catch (err) {
+      console.error("❌ Antistatus error:", err);
+      await kaya.sendMessage(from, { text: errorBox("Antistatus error.") }, { quoted: mek }).catch(() => {});
     }
-
-    if (action === "status") {
-      const isEnabled = getSetting(ownerId, "antistatus", false, groupId);
-      const mode = getSetting(ownerId, "antiStatusMode", "warn", groupId);
-      
-      const statusContent = !isEnabled 
-        ? `ᴀɴᴛɪ-sᴛᴀᴛᴜs ɪs ᴄᴜʀʀᴇɴᴛʟʏ ᴅɪsᴀʙʟᴇᴅ.` 
-        : `• *sᴛᴀᴛᴜs :* ᴇɴᴀʙʟᴇᴅ\n• *ᴍᴏᴅᴇ :* ${mode.toUpperCase()}`;
-
-      return await kaya.sendMessage(from, { 
-        text: boxMessage('anti-status status', statusContent, '📊') 
-      }, { quoted: mek });
-    }
-
-    if (action === "off") {
-      setSetting(ownerId, "antistatus", false, groupId);
-      return await kaya.sendMessage(from, { 
-        text: boxMessage('anti-status', 'ᴀɴᴛɪ-sᴛᴀᴛᴜs ᴅɪsᴀʙʟᴇᴅ.', '❌') 
-      }, { quoted: mek });
-    }
-
-    const mode = action === "on" ? "warn" : action;
-    setSetting(ownerId, "antistatus", true, groupId);
-    setSetting(ownerId, "antiStatusMode", mode, groupId);
-    
-    const successContent = `ᴀɴᴛɪ-sᴛᴀᴛᴜs ᴇɴᴀʙʟᴇᴅ ᴡɪᴛʜ ᴍᴏᴅᴇ :\n*${mode.toUpperCase()}*`;
-    await kaya.sendMessage(from, { 
-      text: successBox(successContent) 
-    }, { quoted: mek });
   },
 
   async detect(kaya, mek, from, body) {
     try {
+      if (!from.endsWith("@g.us") || mek.key?.fromMe) return;
+
+      const ownerId = getOwnerId(kaya);
       const groupId = from.split('@')[0];
-      const ownerId = kaya.user.id.split(':')[0];
-      
-      const isEnabled = getSetting(ownerId, "antistatus", false, groupId);
-      if (!isEnabled || mek.key?.fromMe) return;
 
-      const mode = getSetting(ownerId, "antiStatusMode", "warn", groupId);
+      if (!getSetting(ownerId, "antistatus", false, groupId)) return;
+      if (!isGroupStatusMention(mek)) return;
 
-      // Analyse de la structure du message pour identifier un statut de groupe
-      const mtype = mek.mtype || '';
-      const messageObj = mek.message || {};
-      
-      const isGroupStatus = 
-        mtype === "groupStatusMessage" ||
-        messageObj.groupStatusMessage ||
-        (messageObj.protocolMessage && messageObj.protocolMessage.type === 0) ||
-        (body && (body.includes("Statut de") || body.includes("Ajouté par") || body.includes("groupe a été mentionné")));
+      const sender = mek.sender || mek.key.participant;
 
-      if (!isGroupStatus) return;
-
+      // Skip group admins
       const metadata = await kaya.groupMetadata(from).catch(() => null);
-      const participant = metadata?.participants.find(p => p.id === mek.sender);
-      
-      // Si l'expéditeur est admin ou super-admin, on laisse passer
-      if (participant?.admin || participant?.isSuperAdmin) return;
+      const participant = metadata?.participants.find(p => p.id === sender);
+      if (participant?.admin) return;
 
-      // 1. Suppression immédiate du statut
-      await delay(300);
+      await delay(500);
       await kaya.sendMessage(from, { delete: mek.key }).catch(() => {});
 
-      // 2. Application des sanctions configurées
+      const mode = getSetting(ownerId, "antistatusMode", "delete", groupId);
       if (mode === "kick") {
-        await delay(800); 
-        await kaya.groupParticipantsUpdate(from, [mek.sender], "remove");
-      } 
-      else if (mode === "warn") {
-        const currentWarns = getSetting(ownerId, `status_warn_${mek.sender}`, 0, groupId);
-        const newWarns = currentWarns + 1;
-        setSetting(ownerId, `status_warn_${mek.sender}`, newWarns, groupId);
-
-        if (newWarns >= 4) {
-          await delay(800);
-          await kaya.groupParticipantsUpdate(from, [mek.sender], "remove");
-          await kaya.sendMessage(from, { text: `🚫 @${mek.sender.split("@")[0]} *ʀᴇᴀᴄʜᴇᴅ 𝟺/𝟺 sᴛᴀᴛᴜs ᴡᴀʀɴs ᴀɴᴅ wᴀs ᴋɪᴄᴋᴇᴅ.*`, mentions: [mek.sender] });
-          setSetting(ownerId, `status_warn_${mek.sender}`, 0, groupId);
-        } else {
-          await kaya.sendMessage(from, { 
-            text: `⚠️ *ᴀɴᴛɪ-sᴛᴀᴛᴜs ᴀʟᴇʀᴛ*\n• *ᴜsᴇʀ :* @${mek.sender.split("@")[0]}\n• *ᴡᴀʀɴ :* ${newWarns}/4`, 
-            mentions: [mek.sender] 
-          });
-        }
+        await delay(1000);
+        await kaya.groupParticipantsUpdate(from, [sender], "remove").catch(() => {});
       }
     } catch (err) {
       console.error("❌ AntiStatus detect error:", err);
