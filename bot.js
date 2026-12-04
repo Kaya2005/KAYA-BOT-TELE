@@ -28,7 +28,7 @@ const membersFilePath = path.join(__dirname, './database/members.json');
 const pairingFolder = path.join(__dirname, './richstore/pairing');
 
 const REQUIRED_CHANNELS = [
-    '-1004382661386',
+    '-1004382661386', // 𝚉𝙾𝙽𝙴 〽️𝙲𝙷𝙰𝚃
     '@kayatech2',
     '@society243'
 ];
@@ -52,7 +52,7 @@ const langData = {
         statusOnline: "Online / En ligne",
         serverFull: "Error: Server capacity reached (60/60). Please try again later.",
         restrictedAccess: "Restricted access. Please join our channels to continue:",
-        btnChat: "𝙺𝙰𝚈𝙰 𝙱𝙾𝚃 | 𝙲𝙷𝙰𝚃",
+        btnChat: "𝚉𝙾𝙽𝙴 〽️𝙲𝙷𝙰𝚃",
         btnChannel: "𝙺𝙰𝚈𝙰 𝙱𝙾𝚃 | 𝙲𝙰𝙽𝙰𝙻",
         btnSociety: "𝙎1𝙊𝙐𝙇 𝙎0𝘾IETY🪶",
         btnJoined: "✅ I Have Joined",
@@ -95,7 +95,7 @@ const langData = {
         statusOnline: "Online / En ligne",
         serverFull: "Erreur : Capacité du serveur atteinte (60/60). Veuillez réessayer plus tard.",
         restrictedAccess: "Accès restreint. Veuillez rejoindre nos canaux pour continuer :",
-        btnChat: "𝙺𝙰𝚈𝙰 𝙱𝙾𝚃 | 𝙲𝙷𝙰𝚃",
+        btnChat: "𝚉𝙾𝙽𝙴 〽️𝙲𝙷𝙰𝚃",
         btnChannel: "𝙺𝙰𝚈𝙰 𝙱𝙾𝚃 | 𝙲𝙰𝙽𝙰𝙻",
         btnSociety: "𝙎1𝙊𝙐𝙇 𝙎0𝘾IETY🪶",
         btnJoined: "✅ J'ai rejoint",
@@ -1513,7 +1513,7 @@ bot.command(
                                 {
                                     text: t.btnChat,
                                     url:
-                                        'https://t.me/+nctwjD43hDk0ODBk'
+                                        'https://t.me/+WLdroZnDmstjMWNk'
                                 }
                             ],
 
