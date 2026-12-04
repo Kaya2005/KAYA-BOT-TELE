@@ -28,7 +28,7 @@ const membersFilePath = path.join(__dirname, './database/members.json');
 const pairingFolder = path.join(__dirname, './richstore/pairing');
 
 const REQUIRED_CHANNELS = [
-    '-1004453499318',
+    '-1004382661386',
     '@kayatech2',
     '@society243'
 ];
