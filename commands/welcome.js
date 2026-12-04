@@ -439,7 +439,7 @@ Initialized: ${initialized ? 'YES' : 'NO'}`,
 ╭▰▰▰▰▰▰▰◈
 ┆❏ ᴜsᴇʀɴᴀᴍᴇ : ${userTag}
 ╰▰▰▰▰▰▰▰◈
-вoт: https://kaya-bot-drab.vercel.app/
+вoт: https://t.me/kayatech2
 `.trim();
 
                 const sendPayload = {
