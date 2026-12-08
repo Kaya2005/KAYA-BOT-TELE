@@ -1,10 +1,10 @@
 // ==================== commands/menu.js ====================
 import fs from 'fs';
 import path from 'path';
-import { getContextInfo } from '../setting/contextInfo.js';
 import { getBotName, sendWithBotImage, BOT_VERSION } from '../setting/botAssets.js';
 import { getSetting } from '../setting.js';
 import checkAdminOrOwner from '../setting/checkAdminOrOwner.js';
+import { toSmallCaps, boxMessage } from '../setting/theme.js';
 
 // ==========================================
 // ÉTAT : menus en attente d'une réponse (numéro)
@@ -23,64 +23,50 @@ function prune() {
     }
 }
 
-// Table de conversion pour transformer le texte standard en sᴍᴀʟʟ ᴄᴀᴘs stylisés
-function toSmallCaps(str) {
-    const map = {
-        'a': 'ᴀ', 'b': 'ʙ', 'c': 'ᴄ', 'd': 'ᴅ', 'e': 'ᴇ', 'f': 'ғ', 'g': 'ɢ',
-        'h': 'ʜ', 'i': 'ɪ', 'j': 'ᴊ', 'k': 'ᴋ', 'l': 'ʟ', 'm': 'ᴍ', 'n': 'ɴ',
-        'o': 'ᴏ', 'p': 'ᴘ', 'q': 'ǫ', 'r': 'ʀ', 's': 's', 't': 'ᴛ', 'u': 'ᴜ',
-        'v': 'ᴠ', 'w': 'ᴡ', 'x': 'x', 'y': 'ʏ', 'z': 'ᴢ'
-    };
-    return str.toLowerCase().split('').map(char => map[char] || char).join('');
+// Small caps sans accents (é, è... ne passent pas en small caps)
+const sc = (str) =>
+    toSmallCaps(String(str).normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
+
+// ==========================================
+// BLOCS DE TEXTE (style theme.js)
+// ==========================================
+
+// 🎨 En-tête
+function buildHeader({ name, prefix, totalCmds, botName }) {
+    const content = [
+        `👤 ${sc('user')} : ${name}`,
+        `🔰 ${sc('prefix')} : ${prefix || '-'}`,
+        `📚 ${sc('cmds')} : ${totalCmds}`,
+        `⚡ ${sc('version')} : v${BOT_VERSION}`
+    ].join('\n');
+
+    return boxMessage(botName || 'menu', content, '🤖');
 }
 
-// 🎨 En-tête avec l'owner, le préfixe, le nombre de commandes et la version
-function buildHeader({ user, prefix, totalCmds }) {
-    return `
-> ╭────↯
-> │ ➠ *𝙾𝚆𝙽𝙴𝚁:* ${user}
-> │ ➠ *𝙿𝚁𝙴𝙵𝙸𝚇:* ${prefix || 'Sans préfixe'}
-> │ ➠ *𝙲𝙼𝙳𝚂:* ${totalCmds}
-> │ ➠ *𝚅𝙴𝚁𝚂𝙸𝙾𝙽:* v${BOT_VERSION}
-> ╰────↯
-`.trim();
-}
+// 🔢 Sommaire numéroté
+const num = (n) => String(n);
 
-// 📋 Liste des commandes d'UNE catégorie (ton style d'origine)
-function buildMenuCategoryText({ cat, cmds = [], prefix }) {
-    if (!cmds.length) return '';
-
-    const formattedCatName = toSmallCaps(`${cat} MENU`);
-
-    return `
-         ${formattedCatName}
-╭──────────◈
-${cmds.map(c => `┆ ◈ ${prefix}${c.toLowerCase()}`).join('\n')}
-╰──────────◈
-`.trim();
-}
-
-// 🔢 Sommaire numéroté des catégories
-function buildIndexText({ cats, categories }) {
-    const lines = [`┆ ◈ 0 ┆ ${toSmallCaps('ALL MENU')}`];
+function buildIndexText({ cats }) {
+    const lines = [`${num(0)} ❯ ${sc('all menu')}`];
 
     cats.forEach((cat, i) => {
-        lines.push(
-            `┆ ◈ ${i + 1} ┆ ${toSmallCaps(`${cat} MENU`)} (${categories[cat].length})`
-        );
+        lines.push(`${num(i + 1)} ❯ ${sc(`${cat} menu`)}`);
     });
 
-    return `
-         ${toSmallCaps('MAIN MENU')}
-╭──────────◈
-${lines.join('\n')}
-╰──────────◈
-
-> 💡 ${toSmallCaps('Réponds avec le numéro')}
-`.trim();
+    return boxMessage('main menu', lines.join('\n'), '🗂️') +
+        `\n\n💡 ${sc('reply with the number')}`;
 }
 
-// 📂 Lecture des commandes par catégorie
+// 📋 Commandes d'UNE catégorie
+function buildCategoryText({ cat, cmds = [], prefix }) {
+    if (!cmds.length) return '';
+
+    const lines = cmds.map(c => `❯ ${prefix}${c.toLowerCase()}`).join('\n');
+
+    return boxMessage(`${cat} menu`, lines, '📂');
+}
+
+// 📂 Lecture des commandes par catégorie (automatique)
 async function loadCategories() {
     const commandsDir = path.join(process.cwd(), 'commands');
     const categories = {};
@@ -113,7 +99,7 @@ async function loadCategories() {
 export default {
     name: 'menu',
     category: 'General',
-    description: 'Affiche la liste complète des commandes.',
+    description: 'Display the full list of commands.',
 
     // ======================================
     // COMMANDE : .menu  -> envoie le sommaire
@@ -122,11 +108,13 @@ export default {
         try {
             const userId = mek.sender;
             const userNumber = userId.split('@')[0];
-            const userMention = `@${userNumber}`;
+            const name = mek.pushName || userNumber;
 
             const ownerId = kaya.user?.id
                 ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '')
                 : userNumber;
+
+            const botName = getBotName(ownerId);
 
             const categories = await loadCategories();
 
@@ -136,28 +124,19 @@ export default {
 
             const totalCmds = Object.values(categories).reduce((a, b) => a + b.length, 0);
 
-            const finalMenuText = `
-${buildHeader({ user: userMention, prefix, totalCmds })}
-
-${buildIndexText({ cats, categories })}
-`.trim();
-
-            const baseContext = getContextInfo(mek.sender);
+            const caption = `${buildHeader({ name, prefix, totalCmds, botName })}\n\n${buildIndexText({ cats })}`;
 
             const sent = await sendWithBotImage(
                 kaya,
                 from,
                 ownerId,
-                {
-                    caption: finalMenuText,
-                    contextInfo: { ...baseContext, mentionedJid: [userId] }
-                },
+                { caption },
                 { quoted: mek }
             );
 
             // On mémorise ce menu pour traiter la réponse "1", "2", ...
             prune();
-            const entry = { cats, categories, prefix, totalCmds, expires: Date.now() + TTL };
+            const entry = { cats, categories, prefix, totalCmds, botName, expires: Date.now() + TTL };
 
             if (sent?.key?.id) {
                 pending.set(sent.key.id, entry);
@@ -167,7 +146,7 @@ ${buildIndexText({ cats, categories })}
 
         } catch (err) {
             console.error('❌ Erreur dans menu.js :', err);
-            await kaya.sendMessage(from, { text: '⚠️ Une erreur est survenue lors de la génération du menu.' }, { quoted: mek });
+            await kaya.sendMessage(from, { text: '⚠️ An error occurred while generating the menu.' }, { quoted: mek });
         }
     },
 
@@ -210,32 +189,29 @@ ${buildIndexText({ cats, categories })}
         }
 
         const n = parseInt(text, 10);
-        const { cats, categories, prefix, totalCmds } = entry;
+        const { cats, categories, prefix, totalCmds, botName } = entry;
 
-        const userId = mek.sender;
-        const userMention = `@${userId.split('@')[0]}`;
-        const baseContext = getContextInfo(userId);
-        const contextInfo = { ...baseContext, mentionedJid: [userId] };
+        const name = mek.pushName || sender.split('@')[0];
 
-        let body_;
+        let caption;
 
         if (n === 0) {
             // Menu complet
             const all = cats
-                .map(cat => buildMenuCategoryText({ cat, cmds: categories[cat], prefix }))
+                .map(cat => buildCategoryText({ cat, cmds: categories[cat], prefix }))
                 .join('\n\n');
 
-            body_ = `${buildHeader({ user: userMention, prefix, totalCmds })}\n\n${all}`;
+            caption = `${buildHeader({ name, prefix, totalCmds, botName })}\n\n${all}`;
 
         } else if (n >= 1 && n <= cats.length) {
             const cat = cats[n - 1];
 
-            body_ = `${buildMenuCategoryText({ cat, cmds: categories[cat], prefix })}\n\n> ↩️ ${toSmallCaps('Réponds au menu avec un autre numéro')}`;
+            caption = `${buildCategoryText({ cat, cmds: categories[cat], prefix })}\n\n↩️ ${sc('reply to the menu with another number')}`;
 
         } else {
             await kaya.sendMessage(
                 from,
-                { text: `❌ Numéro invalide. Choisis entre 0 et ${cats.length}.` },
+                { text: `❌ Invalid number. Choose between 0 and ${cats.length}.` },
                 { quoted: mek }
             );
             return true;
@@ -245,7 +221,7 @@ ${buildIndexText({ cats, categories })}
             kaya,
             from,
             ownerId,
-            { caption: body_, contextInfo },
+            { caption },
             { quoted: mek }
         );
 
