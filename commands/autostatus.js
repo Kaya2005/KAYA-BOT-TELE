@@ -22,6 +22,80 @@ const readState = (ownerId) => {
     };
 };
 
+// Boutons interactifs
+function buildButtons(prefix) {
+    const c = `${prefix}autostatus`;
+
+    return [{
+        name: "single_select",
+        buttonParamsJson: JSON.stringify({
+            title: "📊 AutoStatus Options",
+            sections: [
+                {
+                    title: "Activation générale",
+                    rows: [
+                        {
+                            id: `${c} on`,
+                            title: "🟢 ON",
+                            description: "Enable auto-view and auto-like"
+                        },
+                        {
+                            id: `${c} off`,
+                            title: "🔴 OFF",
+                            description: "Disable auto-view and auto-like"
+                        }
+                    ]
+                },
+                {
+                    title: "Auto View",
+                    rows: [
+                        {
+                            id: `${c} view on`,
+                            title: "👁️ VIEW ON",
+                            description: "Automatically view statuses"
+                        },
+                        {
+                            id: `${c} view off`,
+                            title: "🚫 VIEW OFF",
+                            description: "Disable automatic status viewing"
+                        }
+                    ]
+                },
+                {
+                    title: "Auto Like",
+                    rows: [
+                        {
+                            id: `${c} like on`,
+                            title: "❤️ LIKE ON",
+                            description: "Automatically react to statuses"
+                        },
+                        {
+                            id: `${c} like off`,
+                            title: "💔 LIKE OFF",
+                            description: "Disable automatic reactions"
+                        }
+                    ]
+                },
+                {
+                    title: "Informations",
+                    rows: [
+                        {
+                            id: `${c} status`,
+                            title: "📊 STATUS",
+                            description: "View current settings"
+                        },
+                        {
+                            id: `${c} emoji 💚`,
+                            title: "💚 EMOJI",
+                            description: "Set reaction emoji to 💚"
+                        }
+                    ]
+                }
+            ]
+        })
+    }];
+}
+
 export default {
     name: 'autostatus',
     aliases: ['statusauto', 'autostory'],
@@ -60,7 +134,7 @@ export default {
 
             if (!rawSub) {
                 const currentState = readState(ownerId);
-                const menuContent = 
+                const menuContent =
                     `• *${getString(ownerId, 'autoStatusViewLabel')} :*${currentState.autoView ? getString(ownerId, 'mode_on') : getString(ownerId, 'mode_off')}\n` +
                     `• *${getString(ownerId, 'autoStatusLikeLabel')} :*${currentState.autoLike ? getString(ownerId, 'mode_on') : getString(ownerId, 'mode_off')}\n` +
                     `• *${getString(ownerId, 'autoStatusEmojiLabel')} :*${currentState.likeEmoji}\n\n` +
@@ -70,26 +144,36 @@ export default {
                     `• \`${prefix}autostatus like <on|off>\`\n` +
                     `• \`${prefix}autostatus emoji <emoji>\``;
 
-                return await kaya.sendMessage(from, { 
-                    text: boxMessage(getString(ownerId, 'autoStatusMenuTitle'), menuContent, '📊') 
-                }, { quoted: mek });
+                try {
+                    return await kaya.sendMessage(from, {
+                        text: boxMessage(getString(ownerId, 'autoStatusMenuTitle'), menuContent, '📊'),
+                        footer: 'Kaya-MD',
+                        interactiveButtons: buildButtons(prefix)
+                    }, { quoted: mek });
+                } catch (buttonError) {
+                    console.error('❌ AutoStatus buttons error:', buttonError);
+
+                    return await kaya.sendMessage(from, {
+                        text: boxMessage(getString(ownerId, 'autoStatusMenuTitle'), menuContent, '📊')
+                    }, { quoted: mek });
+                }
             }
 
             if (sub === 'on') {
                 setSetting(ownerId, KEY_VIEW, true);
                 setSetting(ownerId, KEY_LIKE, true);
-                
+
                 const successContent = `${getString(ownerId, 'autoStatusEnabledMsg')}\n• *${getString(ownerId, 'autoStatusEmojiLabel')} :* ${state.likeEmoji}`;
-                return await kaya.sendMessage(from, { 
-                    text: successBox(successContent) 
+                return await kaya.sendMessage(from, {
+                    text: successBox(successContent)
                 }, { quoted: mek });
             }
 
             if (sub === 'off') {
                 setSetting(ownerId, KEY_VIEW, false);
                 setSetting(ownerId, KEY_LIKE, false);
-                return await kaya.sendMessage(from, { 
-                    text: boxMessage('auto-status', getString(ownerId, 'autoStatusDisabledMsg'), '❌') 
+                return await kaya.sendMessage(from, {
+                    text: boxMessage('auto-status', getString(ownerId, 'autoStatusDisabledMsg'), '❌')
                 }, { quoted: mek });
             }
 
@@ -99,15 +183,15 @@ export default {
                 const next = nextMap[rawNext];
 
                 if (!next) {
-                    return await kaya.sendMessage(from, { 
-                        text: usageBox(prefix, 'autostatus view', '<on|off>') 
+                    return await kaya.sendMessage(from, {
+                        text: usageBox(prefix, 'autostatus view', '<on|off>')
                     }, { quoted: mek });
                 }
                 setSetting(ownerId, KEY_VIEW, next === 'on');
-                
+
                 const viewText = `${getString(ownerId, 'autoStatusViewMsg')} ${next === 'on' ? getString(ownerId, 'mode_on') : getString(ownerId, 'mode_off')}.`;
-                return await kaya.sendMessage(from, { 
-                    text: boxMessage('auto-status', viewText, '👁️') 
+                return await kaya.sendMessage(from, {
+                    text: boxMessage('auto-status', viewText, '👁️')
                 }, { quoted: mek });
             }
 
@@ -117,47 +201,47 @@ export default {
                 const next = nextMap[rawNext];
 
                 if (!next) {
-                    return await kaya.sendMessage(from, { 
-                        text: usageBox(prefix, 'autostatus like', '<on|off>') 
+                    return await kaya.sendMessage(from, {
+                        text: usageBox(prefix, 'autostatus like', '<on|off>')
                     }, { quoted: mek });
                 }
                 setSetting(ownerId, KEY_LIKE, next === 'on');
-                
+
                 const likeText = `${getString(ownerId, 'autoStatusLikeMsg')} ${next === 'on' ? getString(ownerId, 'mode_on') : getString(ownerId, 'mode_off')}.`;
-                return await kaya.sendMessage(from, { 
-                    text: boxMessage('auto-status', likeText, '❤️') 
+                return await kaya.sendMessage(from, {
+                    text: boxMessage('auto-status', likeText, '❤️')
                 }, { quoted: mek });
             }
 
             if (sub === 'emoji') {
                 const emoji = String(args[1] || '').trim();
                 if (!emoji) {
-                    return await kaya.sendMessage(from, { 
-                        text: usageBox(prefix, 'autostatus emoji', '💚') 
+                    return await kaya.sendMessage(from, {
+                        text: usageBox(prefix, 'autostatus emoji', '💚')
                     }, { quoted: mek });
                 }
                 setSetting(ownerId, KEY_EMOJI, emoji);
-                
+
                 const emojiText = `${getString(ownerId, 'autoStatusEmojiSet')} ${emoji}`;
-                return await kaya.sendMessage(from, { 
-                    text: successBox(emojiText) 
+                return await kaya.sendMessage(from, {
+                    text: successBox(emojiText)
                 }, { quoted: mek });
             }
 
             const emoji = String(args[0] || '').trim();
             if (emoji) {
                 setSetting(ownerId, KEY_EMOJI, emoji);
-                
+
                 const emojiText = `${getString(ownerId, 'autoStatusEmojiSet')} ${emoji}`;
-                return await kaya.sendMessage(from, { 
-                    text: successBox(emojiText) 
+                return await kaya.sendMessage(from, {
+                    text: successBox(emojiText)
                 }, { quoted: mek });
             }
 
         } catch (err) {
             const ownerId = kaya.user?.id ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
-            await kaya.sendMessage(from, { 
-                text: errorBox(`${getString(ownerId, 'autoStatusError')} : ${err.message}`) 
+            await kaya.sendMessage(from, {
+                text: errorBox(`${getString(ownerId, 'autoStatusError')} : ${err.message}`)
             }, { quoted: mek });
         }
     },

@@ -1,7 +1,35 @@
+
 // ==================== commands/private.js ====================
 import { setSetting } from '../setting.js';
 import { usageBox, successBox, errorBox, boxMessage } from '../setting/theme.js';
 import { getString } from '../setting/language.js';
+
+// ==================== BOUTONS INTERACTIFS ====================
+function buildButtons(prefix) {
+  const c = `${prefix}private`;
+
+  return [{
+    name: "single_select",
+    buttonParamsJson: JSON.stringify({
+      title: "🔐 Private Mode Options",
+      sections: [{
+        title: "Choose an action",
+        rows: [
+          {
+            id: `${c} on`,
+            title: "🟢 ON",
+            description: "Activate private mode"
+          },
+          {
+            id: `${c} off`,
+            title: "🔴 OFF",
+            description: "Deactivate private mode"
+          }
+        ]
+      }]
+    })
+  }];
+}
 
 export default {
   name: 'private',
@@ -31,14 +59,24 @@ export default {
       const action = actionMap[rawAction];
 
       if (!rawAction || !action) {
-        const usageContent = 
+        const usageContent =
           `${getString(botId, 'privateUsageLabel')}:\n` +
           `• \`${prefix}private on / oui\` (${getString(botId, 'privateOnDesc')})\n` +
           `• \`${prefix}private off / non\` (${getString(botId, 'privateOffDesc')})`;
 
-        return await kaya.sendMessage(from, { 
-          text: boxMessage(getString(botId, 'privateMenuTitle'), usageContent, '🔐') 
-        }, { quoted: mek });
+        try {
+          return await kaya.sendMessage(from, {
+            text: boxMessage(getString(botId, 'privateMenuTitle'), usageContent, '🔐'),
+            footer: 'Kaya-MD',
+            interactiveButtons: buildButtons(prefix)
+          }, { quoted: mek });
+        } catch (buttonError) {
+          console.error('❌ private buttons error:', buttonError);
+
+          return await kaya.sendMessage(from, {
+            text: boxMessage(getString(botId, 'privateMenuTitle'), usageContent, '🔐')
+          }, { quoted: mek });
+        }
       }
 
       const isPrivate = action === 'on';
@@ -48,8 +86,8 @@ export default {
       const statusText = isPrivate ? getString(botId, 'mode_on') : getString(botId, 'mode_off');
       const successText = `${getString(botId, 'privateSuccessText')} : *${statusText}*`;
 
-      await kaya.sendMessage(from, { 
-        text: successBox(successText) 
+      await kaya.sendMessage(from, {
+        text: successBox(successText)
       }, { quoted: mek });
 
     } catch (err) {

@@ -9,6 +9,60 @@ const byeCache = new Set();
 const delayMs = (ms) =>
     new Promise(resolve => setTimeout(resolve, ms));
 
+// Boutons interactifs
+function buildButtons(prefix) {
+    const c = `${prefix}bye`;
+
+    return [{
+        name: "single_select",
+        buttonParamsJson: JSON.stringify({
+            title: "👋 Goodbye Options",
+            sections: [
+                {
+                    title: "Local Group Settings",
+                    rows: [
+                        {
+                            id: `${c} on`,
+                            title: "🟢 ON",
+                            description: "Enable goodbye messages in this group"
+                        },
+                        {
+                            id: `${c} off`,
+                            title: "🔴 OFF",
+                            description: "Disable goodbye messages"
+                        }
+                    ]
+                },
+                {
+                    title: "Global Settings",
+                    rows: [
+                        {
+                            id: `${c} all`,
+                            title: "🌍 ALL ON",
+                            description: "Enable goodbye messages in all groups"
+                        },
+                        {
+                            id: `${c} all off`,
+                            title: "🌍 ALL OFF",
+                            description: "Disable goodbye messages globally"
+                        }
+                    ]
+                },
+                {
+                    title: "Information",
+                    rows: [
+                        {
+                            id: `${c} status`,
+                            title: "📊 STATUS",
+                            description: "View current goodbye settings"
+                        }
+                    ]
+                }
+            ]
+        })
+    }];
+}
+
 async function ensureByeInitialized(ownerId) {
     try {
         const initialized = getSetting(
@@ -115,26 +169,42 @@ export default {
 
             if (!action) {
 
-                return kaya.sendMessage(
-                    from,
-                    {
-                        text:
+                const menuContent =
 `⚙️ *GOODBYE SETTINGS*
 
 ${prefix}bye on
 ${prefix}bye off
 ${prefix}bye all
 ${prefix}bye all off
-${prefix}bye status`,
-                        contextInfo:
-                            getContextInfo(
-                                mek.sender
-                            )
-                    },
-                    {
-                        quoted: mek
-                    }
-                );
+${prefix}bye status`;
+
+                try {
+                    return await kaya.sendMessage(
+                        from,
+                        {
+                            text: menuContent,
+                            footer: 'Kaya-MD',
+                            contextInfo: getContextInfo(mek.sender),
+                            interactiveButtons: buildButtons(prefix)
+                        },
+                        {
+                            quoted: mek
+                        }
+                    );
+                } catch (buttonError) {
+                    console.error('[BYE] Buttons error:', buttonError);
+
+                    return kaya.sendMessage(
+                        from,
+                        {
+                            text: menuContent,
+                            contextInfo: getContextInfo(mek.sender)
+                        },
+                        {
+                            quoted: mek
+                        }
+                    );
+                }
             }
 
             if (action === 'on') {

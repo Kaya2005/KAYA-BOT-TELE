@@ -1,8 +1,52 @@
+
+// ==================== commands/welcome.js ====================
 import fs from 'fs';
 import path from 'path';
 import { getContextInfo } from '../setting/contextInfo.js';
 import checkAdminOrOwner from '../setting/checkAdminOrOwner.js';
 import { getSetting, setSetting } from '../setting.js';
+
+// ==================== BOUTONS INTERACTIFS ====================
+function buildButtons(prefix) {
+    const c = `${prefix}welcome`;
+
+    return [{
+        name: 'single_select',
+        buttonParamsJson: JSON.stringify({
+            title: '👋 Welcome Options',
+            sections: [{
+                title: 'Choose an action',
+                rows: [
+                    {
+                        id: `${c} on`,
+                        title: '🟢 ON',
+                        description: 'Activer Welcome pour ce groupe'
+                    },
+                    {
+                        id: `${c} off`,
+                        title: '🔴 OFF',
+                        description: 'Désactiver Welcome pour ce groupe'
+                    },
+                    {
+                        id: `${c} all`,
+                        title: '🌍 ALL ON',
+                        description: 'Activer Welcome dans tous les groupes'
+                    },
+                    {
+                        id: `${c} all off`,
+                        title: '⛔ ALL OFF',
+                        description: 'Désactiver Welcome globalement'
+                    },
+                    {
+                        id: `${c} status`,
+                        title: '📊 STATUS',
+                        description: 'Voir les paramètres actuels'
+                    }
+                ]
+            }]
+        })
+    }];
+}
 
 const welcomeCache = new Set();
 
@@ -115,26 +159,52 @@ export default {
 
             if (!action) {
 
-                return kaya.sendMessage(
-                    from,
-                    {
-                        text:
+                const menuText =
 `⚙️ *WELCOME SETTINGS*
 
 ${prefix}welcome on
 ${prefix}welcome off
 ${prefix}welcome all
 ${prefix}welcome all off
-${prefix}welcome status`,
-                        contextInfo:
-                            getContextInfo(
-                                mek.sender
-                            )
-                    },
-                    {
-                        quoted: mek
-                    }
-                );
+${prefix}welcome status`;
+
+                try {
+                    return await kaya.sendMessage(
+                        from,
+                        {
+                            text: menuText,
+                            footer: 'Kaya-MD',
+                            interactiveButtons: buildButtons(prefix),
+                            contextInfo:
+                                getContextInfo(
+                                    mek.sender
+                                )
+                        },
+                        {
+                            quoted: mek
+                        }
+                    );
+
+                } catch (buttonError) {
+                    console.error(
+                        '❌ welcome buttons error:',
+                        buttonError
+                    );
+
+                    return kaya.sendMessage(
+                        from,
+                        {
+                            text: menuText,
+                            contextInfo:
+                                getContextInfo(
+                                    mek.sender
+                                )
+                        },
+                        {
+                            quoted: mek
+                        }
+                    );
+                }
             }
 
             if (action === 'on') {

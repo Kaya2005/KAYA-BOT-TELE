@@ -1,8 +1,41 @@
-// recording.js
+
+// ==================== recording.js ====================
 import { getBotName } from '../setting/botAssets.js';
 import { getSetting, setSetting } from '../setting.js';
 import { usageBox, successBox, errorBox, boxMessage } from '../setting/theme.js';
 import { getString } from '../setting/language.js';
+
+// ==================== BOUTONS INTERACTIFS ====================
+function buildButtons(prefix) {
+  const c = `${prefix}recording`;
+
+  return [{
+    name: "single_select",
+    buttonParamsJson: JSON.stringify({
+      title: "🎙️ Recording Options",
+      sections: [{
+        title: "Choose an action",
+        rows: [
+          {
+            id: `${c} on`,
+            title: "🟢 ON",
+            description: "Enable automatic recording"
+          },
+          {
+            id: `${c} off`,
+            title: "🔴 OFF",
+            description: "Disable automatic recording"
+          },
+          {
+            id: `${c} status`,
+            title: "📊 STATUS",
+            description: "Check recording mode status"
+          }
+        ]
+      }]
+    })
+  }];
+}
 
 export default {
   name: 'recording',
@@ -36,9 +69,21 @@ export default {
       const action = actionMap[rawAction];
 
       if (!rawAction || !action) {
-        return await kaya.sendMessage(from, { 
-          text: usageBox(prefix, 'recording', '<on/off/status>') 
-        }, { quoted: mek });
+        const usageContent = usageBox(prefix, 'recording', '<on/off/status>');
+
+        try {
+          return await kaya.sendMessage(from, {
+            text: usageContent,
+            footer: 'Kaya-MD',
+            interactiveButtons: buildButtons(prefix)
+          }, { quoted: mek });
+        } catch (buttonError) {
+          console.error('❌ recording buttons error:', buttonError);
+
+          return await kaya.sendMessage(from, {
+            text: usageContent
+          }, { quoted: mek });
+        }
       }
 
       if (action === 'on') {
