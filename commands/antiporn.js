@@ -35,6 +35,101 @@ const getOwnerId = (kaya) =>
 const MODE_LABEL = { delete: 'Delete', warn: 'Delete + Warn', kick: 'Delete + Remove' };
 
 // ------------------------------------------------------------------
+// Buttons
+// ------------------------------------------------------------------
+// Le champ "id" est lu par case.js (interactiveResponseMessage -> paramsJson.id)
+// puis traité comme un texte tapé : préfixe + commande.
+// Un seul bouton "single_select" qui ouvre la liste (10 lignes max au total).
+function buildButtons(prefix) {
+    const c = `${prefix}antiporn`;
+
+    return [{
+        name: 'single_select',
+        buttonParamsJson: JSON.stringify({
+            title: '🛡️ Options',
+            sections: [
+                {
+                    title: 'Mode',
+                    rows: [
+                        { id: `${c} on`, title: '🟢 ON', description: 'Delete the content' },
+                        { id: `${c} warn`, title: '⚠️ WARN', description: `Delete + warnings, remove at ${MAX_WARNINGS}` },
+                        { id: `${c} kick`, title: '🚪 KICK', description: 'Delete + remove the sender' },
+                        { id: `${c} off`, title: '🔴 OFF', description: 'Disable the protection' }
+                    ]
+                },
+                {
+                    title: 'Strict mode',
+                    rows: [
+                        { id: `${c} strict on`, title: '🔞 STRICT ON', description: 'Also block "sexy" content' },
+                        { id: `${c} strict off`, title: '✅ STRICT OFF', description: 'Porn and hentai only' }
+                    ]
+                },
+                {
+                    title: 'Checked content',
+                    rows: [
+                        { id: `${c} types sticker image video`, title: '📦 ALL', description: 'Stickers, images and videos' },
+                        { id: `${c} types sticker`, title: '🏷️ STICKERS', description: 'Stickers only' },
+                        { id: `${c} types image video`, title: '🖼️ IMAGES + VIDEOS', description: 'No stickers' }
+                    ]
+                }
+            ]
+        })
+    }];
+}
+
+// ------------------------------------------------------------------
+// Status / menu
+// ------------------------------------------------------------------
+function buildStatusContent(ownerId, groupId) {
+    const enabled = getSetting(ownerId, 'antiporn', false, groupId);
+    const mode = getSetting(ownerId, 'antipornMode', 'delete', groupId);
+    const strict = getSetting(ownerId, 'antipornStrict', false, groupId);
+    const types = getSetting(ownerId, 'antipornTypes', ALL_TYPES, groupId);
+
+    let content = enabled
+        ? `• *Status:* ✅ Enabled\n• *Mode:* ${MODE_LABEL[mode] || mode}\n• *Checked:* ${types.join(', ')}\n• *Strict:* ${strict ? 'ON' : 'OFF'}`
+        : '• *Status:* ❌ Disabled';
+
+    const last = lastEvent[groupId];
+    content += last
+        ? `\n• *Last check:* ${last.text} (${Math.round((Date.now() - last.time) / 1000)}s ago)`
+        : '\n• *Last check:* nothing received yet since restart';
+
+    return content;
+}
+
+async function sendMenu(kaya, mek, from, ownerId, groupId, prefix) {
+    const status = buildStatusContent(ownerId, groupId);
+    const testHint = `\n\n🧪 Reply to a media with \`${prefix}antiporn test\` to test it.`;
+
+    try {
+        return await kaya.sendMessage(from, {
+            text: boxMessage('ANTI PORN', status + testHint, '🛡️'),
+            footer: 'Kaya-MD',
+            interactiveButtons: buildButtons(prefix)
+        }, { quoted: mek });
+
+    } catch (e) {
+        // Si le fork Baileys ne gère pas les boutons : ancien menu texte
+        console.error('❌ antiporn buttons error:', e?.message || e);
+
+        const menu =
+            `• \`${prefix}antiporn on\` *(delete)*\n` +
+            `• \`${prefix}antiporn warn\` *(delete + warnings, remove at ${MAX_WARNINGS})*\n` +
+            `• \`${prefix}antiporn kick\` *(delete + remove sender)*\n` +
+            `• \`${prefix}antiporn types sticker image video\` *(what is checked)*\n` +
+            `• \`${prefix}antiporn strict on|off\` *(also "sexy" content)*\n` +
+            `• \`${prefix}antiporn test\` *(reply to a media to test it)*\n` +
+            `• \`${prefix}antiporn off\` *(disable)*\n` +
+            `• \`${prefix}antiporn status\` *(current state)*`;
+
+        return await kaya.sendMessage(from, {
+            text: boxMessage('ANTI PORN', menu, '🛡️')
+        }, { quoted: mek });
+    }
+}
+
+// ------------------------------------------------------------------
 // Message helpers
 // ------------------------------------------------------------------
 function unwrap(m) {
@@ -209,36 +304,8 @@ export default {
                 }
             }
 
-            if (action === 'status') {
-                const enabled = getSetting(ownerId, 'antiporn', false, groupId);
-                const mode = getSetting(ownerId, 'antipornMode', 'delete', groupId);
-                const strict = getSetting(ownerId, 'antipornStrict', false, groupId);
-                const types = getSetting(ownerId, 'antipornTypes', ALL_TYPES, groupId);
-                let content = enabled
-                    ? `• *Status:* ✅ Enabled\n• *Mode:* ${MODE_LABEL[mode] || mode}\n• *Checked:* ${types.join(', ')}\n• *Strict:* ${strict ? 'ON' : 'OFF'}`
-                    : '• *Status:* ❌ Disabled';
-
-                const last = lastEvent[groupId];
-                content += last
-                    ? `\n• *Last check:* ${last.text} (${Math.round((Date.now() - last.time) / 1000)}s ago)`
-                    : '\n• *Last check:* nothing received yet since restart';
-                return await kaya.sendMessage(from, {
-                    text: boxMessage('ANTI PORN', content, '📊')
-                }, { quoted: mek });
-            }
-
-            const menu =
-                `• \`${prefix}antiporn on\` *(delete)*\n` +
-                `• \`${prefix}antiporn warn\` *(delete + warnings, remove at ${MAX_WARNINGS})*\n` +
-                `• \`${prefix}antiporn kick\` *(delete + remove sender)*\n` +
-                `• \`${prefix}antiporn types sticker image video\` *(what is checked)*\n` +
-                `• \`${prefix}antiporn strict on|off\` *(also "sexy" content)*\n` +
-                `• \`${prefix}antiporn test\` *(reply to a media to test it)*\n` +
-                `• \`${prefix}antiporn off\` *(disable)*\n` +
-                `• \`${prefix}antiporn status\` *(current state)*`;
-            await kaya.sendMessage(from, {
-                text: boxMessage('ANTI PORN', menu, '🛡️')
-            }, { quoted: mek });
+            // No argument, "status" or unknown argument: current state + options button
+            await sendMenu(kaya, mek, from, ownerId, groupId, prefix);
 
         } catch (err) {
             console.error('❌ Antiporn error:', err);
