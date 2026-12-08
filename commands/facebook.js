@@ -1,99 +1,169 @@
+// ==================== commands/fb.js ====================
 import axios from 'axios';
-import { getBotName } from '../setting/botAssets.js';
+import APIs from '../lib/api.js';
+import { usageBox, errorBox } from '../setting/theme.js';
+import { getString } from '../setting/language.js';
 
-const USER_AGENTS = [
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Safari/605.1.15',
-  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Mobile/15E148 Safari/604.1',
-  'okhttp/4.9.3'
+let settingMod = {};
+try {
+  settingMod = await import('../setting.js');
+} catch {
+  settingMod = {};
+}
+const settings = settingMod?.default || settingMod || {};
+
+const processedMessages = new Set();
+
+const FB_PATTERNS = [
+  /https?:\/\/(?:www\.|m\.|web\.)?facebook\.com\//i,
+  /https?:\/\/(?:www\.|m\.|web\.)?fb\.com\//i,
+  /https?:\/\/fb\.watch\//i,
 ];
 
-async function fetchWithRetry(url, maxRetries = 3, timeout = 15000) {
-  let lastError;
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    try {
-      const userAgent = USER_AGENTS[(attempt - 1) % USER_AGENTS.length];
-      const response = await axios.get(url, {
-        timeout,
-        headers: { 'User-Agent': userAgent }
-      });
-      return response;
-    } catch (err) {
-      lastError = err;
-      if (attempt === maxRetries) break;
-      await new Promise(resolve => setTimeout(resolve, Math.pow(2, attempt - 1) * 1000));
-    }
+function extractUrl(text) {
+  const match = String(text || '').match(/https?:\/\/[^\s]+/i);
+  return match ? match[0].replace(/[)>\].,;!?]+$/, '') : '';
+}
+
+async function hanggtsFacebookDownload(url) {
+  const { data } = await axios.get('https://api.hanggts.xyz/download/facebook', {
+    params: { url },
+    timeout: 30000,
+    headers: { Accept: '*/*', 'User-Agent': APIs.UA },
+    validateStatus: (s) => s >= 200 && s < 500,
+  });
+
+  let download =
+    data?.result?.media?.video_hd ||
+    data?.result?.media?.video_sd ||
+    data?.result?.url ||
+    data?.result?.download ||
+    data?.result?.video ||
+    data?.data?.url ||
+    data?.data?.download ||
+    data?.url ||
+    data?.download ||
+    null;
+
+  if (typeof data?.result === 'string' && data.result.startsWith('http')) {
+    download = data.result;
   }
-  throw lastError;
+  if (!download || !/^https?:\/\//i.test(download)) {
+    throw new Error('Hanggts returned no video');
+  }
+
+  return {
+    title: data?.result?.info?.title || data?.result?.title || data?.title || 'Facebook Video',
+    download,
+  };
+}
+
+async function resolveFacebook(url) {
+  try {
+    return await APIs.knightFacebookDownload(url);
+  } catch (err) {
+    console.log('[fb] Knight failed:', err?.message || err);
+  }
+  return await hanggtsFacebookDownload(url);
+}
+
+async function sendVideo(kaya, from, mek, videoUrl, title) {
+  const bot = String(settings?.botName || 'Kaya-MD').toUpperCase();
+  const caption = title
+    ? `*DOWNLOADED BY ${bot}*\n\n📝 ${title}`
+    : `*DOWNLOADED BY ${bot}*`;
+
+  try {
+    return await kaya.sendMessage(
+      from,
+      { video: { url: videoUrl }, mimetype: 'video/mp4', caption },
+      { quoted: mek }
+    );
+  } catch {
+    const { data } = await axios.get(videoUrl, {
+      responseType: 'arraybuffer',
+      timeout: 120000,
+      maxContentLength: 100 * 1024 * 1024,
+      headers: {
+        'User-Agent': APIs.UA,
+        Accept: 'video/mp4,video/*,*/*',
+        Referer: 'https://www.facebook.com/',
+      },
+    });
+    return await kaya.sendMessage(
+      from,
+      { video: Buffer.from(data), mimetype: 'video/mp4', caption },
+      { quoted: mek }
+    );
+  }
 }
 
 export default {
-  name: 'facebook',
-  aliases: ['fb', 'fbdl'],
-  category: 'media',
-  description: '📘 Download Facebook videos (supports HD)',
-  usage: '.facebook <url> [hd]',
+  name: 'fb',
+  aliases: ['facebook', 'fbdl', 'fbreel'],
+  description: 'Download a Facebook video or reel',
+  category: 'Downloader',
+  ownerOnly: false,
 
   async execute(kaya, mek, from, args, prefix) {
-    const url = args[0];
-    if (!url) {
-      return await kaya.sendMessage(from, { 
-        text: `❌ Please provide a Facebook video URL.\nExample: \`${prefix}facebook <url> hd\`` 
-      }, { quoted: mek });
-    }
-
-    // Déterminer si l'utilisateur veut du HD
-    const remainingArgs = args.slice(1).join(' ').trim().toLowerCase();
-    const wantHD = remainingArgs === 'hd';
+    const ownerId = kaya.user?.id
+      ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '')
+      : '';
 
     try {
-      await kaya.sendMessage(from, { react: { text: '⏳', key: mek.key } });
-
-      const apiUrl = `https://backend1.tioo.eu.org/fbdown?url=${encodeURIComponent(url)}`;
-      const response = await fetchWithRetry(apiUrl, 3, 15000);
-      const data = response.data;
-
-      if (!data?.status) {
-        throw new Error(data?.message || 'Invalid API response');
+      const msgId = mek?.key?.id;
+      if (msgId) {
+        if (processedMessages.has(msgId)) return;
+        processedMessages.add(msgId);
+        setTimeout(() => processedMessages.delete(msgId), 5 * 60 * 1000);
       }
 
-      let videoUrl;
-      if (wantHD) {
-        videoUrl = data.HD || data.hd;
-        if (!videoUrl) {
-          videoUrl = data.Normal_video || data.normal_video;
-          if (videoUrl) {
-            await kaya.sendMessage(from, { text: 'ℹ️ HD version not available, sending normal quality instead.' }, { quoted: mek });
-          }
-        }
-      } else {
-        videoUrl = data.Normal_video || data.normal_video || data.HD || data.hd;
+      const quotedText =
+        mek?.message?.extendedTextMessage?.contextInfo?.quotedMessage?.conversation ||
+        mek?.message?.extendedTextMessage?.contextInfo?.quotedMessage?.extendedTextMessage?.text ||
+        '';
+
+      const rawInput = Array.isArray(args) ? args.join(' ').trim() : String(args || '').trim();
+      const url = extractUrl(rawInput || quotedText);
+
+      if (!url) {
+        return await kaya.sendMessage(
+          from,
+          { text: usageBox(prefix, 'fb', '<facebook url>') },
+          { quoted: mek }
+        );
       }
 
-      if (!videoUrl) {
-        throw new Error('No downloadable video URL found');
+      if (!FB_PATTERNS.some((p) => p.test(url))) {
+        const invalidMsg =
+          getString?.(ownerId, 'fbInvalidUrl') || 'That is not a valid Facebook link.';
+        return await kaya.sendMessage(
+          from,
+          { text: errorBox(invalidMsg) },
+          { quoted: mek }
+        );
       }
 
-      const qualityText = wantHD && videoUrl === (data.HD || data.hd) ? ' (HD)' : '';
-      const botName = getBotName(mek.sender);
-      const caption = `📘 *Facebook Video${qualityText}*\n\n> *Powered by ${botName}*`;
+      if (mek?.key) {
+        await kaya.sendMessage(from, { react: { text: '🔄', key: mek.key } }).catch(() => {});
+      }
 
-      await kaya.sendMessage(from, {
-        video: { url: videoUrl },
-        mimetype: 'video/mp4',
-        caption: caption
-      }, { quoted: mek });
+      const dl = await resolveFacebook(url);
+      if (!dl?.download || !/^https?:\/\//i.test(dl.download)) {
+        throw new Error('Invalid download response');
+      }
 
-      await kaya.sendMessage(from, { react: { text: '✅', key: mek.key } });
-
-    } catch (error) {
-      console.error('Facebook download error:', error);
-      let errorMsg = '❌ Failed to download.';
-      if (error.code === 'ECONNABORTED') errorMsg += ' Request timed out.';
-      else errorMsg += ` ${error.message}`;
-      
-      await kaya.sendMessage(from, { text: errorMsg }, { quoted: mek });
-      await kaya.sendMessage(from, { react: { text: '❌', key: mek.key } });
+      return await sendVideo(kaya, from, mek, dl.download, dl.title);
+    } catch (err) {
+      console.error('❌ fb.js error:', err);
+      const errMsg =
+        getString?.(ownerId, 'fbError') ||
+        'Failed to download Facebook video. Try another link.';
+      return await kaya.sendMessage(
+        from,
+        { text: errorBox(errMsg) },
+        { quoted: mek }
+      );
     }
   }
 };
