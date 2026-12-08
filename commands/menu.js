@@ -1,3 +1,4 @@
+
 // ==================== commands/menu.js ====================
 import fs from 'fs';
 import path from 'path';
@@ -8,13 +9,11 @@ import { toSmallCaps, boxMessage } from '../setting/theme.js';
 
 // ==========================================
 // ÉTAT : menus en attente d'une réponse (numéro)
-// clé = id du message menu (ou "chat:<jid>" si l'id est inconnu)
-//   ->  { cats, categories, prefix, totalCmds, expires }
+// clé = id exact du message menu
+//   -> { cats, categories, prefix, totalCmds, expires }
 // ==========================================
 const pending = new Map();
 const TTL = 10 * 60 * 1000; // 10 minutes
-
-const keyOfChat = (from) => `chat:${from}`;
 
 function prune() {
     const now = Date.now();
@@ -102,7 +101,7 @@ export default {
     description: 'Display the full list of commands.',
 
     // ======================================
-    // COMMANDE : .menu  -> envoie le sommaire
+    // COMMANDE : .menu -> envoie le sommaire
     // ======================================
     async execute(kaya, mek, from, args, prefix) {
         try {
@@ -134,19 +133,26 @@ export default {
                 { quoted: mek }
             );
 
-            // On mémorise ce menu pour traiter la réponse "1", "2", ...
+            // On mémorise uniquement l'identifiant exact du menu
             prune();
-            const entry = { cats, categories, prefix, totalCmds, botName, expires: Date.now() + TTL };
 
             if (sent?.key?.id) {
-                pending.set(sent.key.id, entry);
-            } else {
-                pending.set(keyOfChat(from), entry); // repli : id du message inconnu
+                pending.set(sent.key.id, {
+                    cats,
+                    categories,
+                    prefix,
+                    totalCmds,
+                    botName,
+                    from,
+                    expires: Date.now() + TTL
+                });
             }
 
         } catch (err) {
             console.error('❌ Erreur dans menu.js :', err);
-            await kaya.sendMessage(from, { text: '⚠️ An error occurred while generating the menu.' }, { quoted: mek });
+            await kaya.sendMessage(from, {
+                text: '⚠️ An error occurred while generating the menu.'
+            }, { quoted: mek });
         }
     },
 
@@ -165,9 +171,15 @@ export default {
 
         if (!stanzaId) return false;
 
-        // On retrouve le menu par l'id du message auquel on répond
-        const entry = pending.get(stanzaId) || pending.get(keyOfChat(from));
-        if (!entry || entry.expires < Date.now()) return false;
+        // On retrouve uniquement le menu par son identifiant exact
+        const entry = pending.get(stanzaId);
+
+        if (!entry || entry.expires < Date.now()) {
+            return false;
+        }
+
+        // Vérifier que le menu appartient à cette conversation
+        if (entry.from !== from) return false;
 
         // ----- Permissions : tout le monde si le bot est public -----
         const sender = mek.sender;
@@ -184,7 +196,7 @@ export default {
                 const sudoList = getSetting(ownerId, 'sudo_list', []);
                 const isSudo = Array.isArray(sudoList) && sudoList.includes(sender);
 
-                if (!status.isBotOwner && !isSudo) return true; // ignoré en silence
+                if (!status.isBotOwner && !isSudo) return true;
             }
         }
 
@@ -198,7 +210,11 @@ export default {
         if (n === 0) {
             // Menu complet
             const all = cats
-                .map(cat => buildCategoryText({ cat, cmds: categories[cat], prefix }))
+                .map(cat => buildCategoryText({
+                    cat,
+                    cmds: categories[cat],
+                    prefix
+                }))
                 .join('\n\n');
 
             caption = `${buildHeader({ name, prefix, totalCmds, botName })}\n\n${all}`;
@@ -206,12 +222,18 @@ export default {
         } else if (n >= 1 && n <= cats.length) {
             const cat = cats[n - 1];
 
-            caption = `${buildCategoryText({ cat, cmds: categories[cat], prefix })}\n\n↩️ ${sc('reply to the menu with another number')}`;
+            caption = `${buildCategoryText({
+                cat,
+                cmds: categories[cat],
+                prefix
+            })}\n\n↩️ ${sc('reply to the menu with another number')}`;
 
         } else {
             await kaya.sendMessage(
                 from,
-                { text: `❌ Invalid number. Choose between 0 and ${cats.length}.` },
+                {
+                    text: `❌ Invalid number. Choose between 0 and ${cats.length}.`
+                },
                 { quoted: mek }
             );
             return true;
