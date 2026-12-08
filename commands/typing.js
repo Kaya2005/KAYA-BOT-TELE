@@ -3,23 +3,55 @@ import { getSetting, setSetting } from '../setting.js';
 import { usageBox, successBox, errorBox, boxMessage } from '../setting/theme.js';
 import { getString } from '../setting/language.js';
 
+// Style des boutons :
+//  'toggle' -> 1 seul bouton qui propose l'action inverse (le plus compact)
+//  'list'   -> 1 seul bouton "Options" qui ouvre une liste (ON / OFF / STATUS)
+const MENU_STYLE = 'toggle';
+
 const actionMap = {
   on: 'on', oui: 'on', yes: 'on', '1': 'on',
   off: 'off', non: 'off', no: 'off', '0': 'off',
   status: 'status', statut: 'status', etat: 'status'
 };
 
-// Le champ "id" du bouton est lu par case.js (interactiveResponseMessage -> paramsJson.id)
-// puis traité comme un texte tapé : il doit donc contenir le préfixe + la commande.
-function btn(label, id) {
+// Le champ "id" est lu par case.js (interactiveResponseMessage -> paramsJson.id)
+// puis traité comme un texte tapé : il doit contenir le préfixe + la commande.
+function quickReply(label, id) {
   return {
     name: 'quick_reply',
     buttonParamsJson: JSON.stringify({ display_text: label, id })
   };
 }
 
+function buildButtons(current, prefix) {
+  if (MENU_STYLE === 'list') {
+    return [{
+      name: 'single_select',
+      buttonParamsJson: JSON.stringify({
+        title: '⌨️ Options',
+        sections: [{
+          title: 'Typing',
+          rows: [
+            { id: `${prefix}typing on`, title: '🟢 ON', description: 'Activer le mode typing' },
+            { id: `${prefix}typing off`, title: '🔴 OFF', description: 'Désactiver le mode typing' },
+            { id: `${prefix}typing status`, title: '📊 STATUS', description: "Voir l'état actuel" }
+          ]
+        }]
+      })
+    }];
+  }
+
+  // 'toggle' : un seul bouton, selon l'état actuel
+  return [
+    current
+      ? quickReply('🔴 Désactiver', `${prefix}typing off`)
+      : quickReply('🟢 Activer', `${prefix}typing on`)
+  ];
+}
+
 async function sendMenu(kaya, mek, from, ownerId, prefix) {
-  const current = getSetting(ownerId, 'typing', false);
+  const current = Boolean(getSetting(ownerId, 'typing', false));
+
   const statusText = current
     ? getString(ownerId, 'mode_on')
     : getString(ownerId, 'mode_off');
@@ -30,11 +62,7 @@ async function sendMenu(kaya, mek, from, ownerId, prefix) {
     return await kaya.sendMessage(from, {
       text: boxMessage(getString(ownerId, 'typingMenuTitle'), content, '⌨️'),
       footer: 'Kaya-MD',
-      interactiveButtons: [
-        btn('🟢 ON', `${prefix}typing on`),
-        btn('🔴 OFF', `${prefix}typing off`),
-        btn('📊 STATUS', `${prefix}typing status`)
-      ]
+      interactiveButtons: buildButtons(current, prefix)
     }, { quoted: mek });
 
   } catch (e) {
@@ -60,7 +88,7 @@ export default {
     try {
       const rawAction = args[0]?.toLowerCase();
 
-      // Sans argument : menu avec boutons
+      // Sans argument : menu avec bouton(s)
       if (!rawAction) {
         return await sendMenu(kaya, mek, from, ownerId, prefix);
       }
