@@ -1,7 +1,8 @@
-// ==========================================
-// FILE: ./utils/kayaUtils.js
-// SAFE MESSAGE QUEUE / RATE CONTROL
-// ==========================================
+
+ // ==========================================
+ // FILE: ./utils/kayaUtils.js
+ // SAFE MESSAGE QUEUE / RATE CONTROL
+ // ==========================================
 
 import { getSetting } from '../setting.js';
 
@@ -19,8 +20,8 @@ const sendStats = new WeakMap();
 // ==========================================
 
 export const randomDelay = (
-    min = 4000,
-    max = 6000
+    min = 2000,
+    max = 2000
 ) => new Promise(resolve =>
     setTimeout(
         resolve,
@@ -46,6 +47,7 @@ function getCleanNumber(jid = '') {
 // ==========================================
 
 function getSpeedRange(kaya) {
+
     const ownerId =
         kaya?.user?.id
             ? String(kaya.user.id)
@@ -56,13 +58,16 @@ function getSpeedRange(kaya) {
         getSetting(
             ownerId,
             'botSpeed',
-            '4-6'
+            '2-2'
         );
 
     switch (speedProfile) {
 
         case '1-2':
             return [1000, 2000];
+
+        case '2-2':
+            return [2000, 2000];
 
         case '2-3':
             return [2000, 3000];
@@ -86,7 +91,7 @@ function getSpeedRange(kaya) {
             return [10000, 15000];
 
         default:
-            return [4000, 6000];
+            return [2000, 2000];
     }
 }
 
@@ -133,10 +138,7 @@ async function processSend(
     // DÉLAI ENTRE LES ENVOIS
     // ==========================================
 
-    await randomDelay(
-        min,
-        max
-    );
+    await randomDelay(min, max);
 
     // ==========================================
     // VÉRIFICATION SOCKET
