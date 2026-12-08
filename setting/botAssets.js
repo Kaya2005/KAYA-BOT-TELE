@@ -4,13 +4,13 @@ import { getSetting } from '../setting.js';
 
 // ===================== BOT CORE =====================
 
-export const BOT_VERSION = '3';
+export const BOT_VERSION = '4';
 export const BOT_SLOGAN = ' `『by ƘƛƳƛ ƁƠƬ』` ';
 
 // 🖼️ Image locale par défaut située dans le dossier setting
 const defaultLocalImagePath = path.join(process.cwd(), 'setting', 'logo.png');
-const defaultGlobalImage = 'https://files.catbox.moe/n9ysz3.jpg';
-export const DEFAULT_BOT_NAME = 'ƘƛƳƛ ƁƠƬ';
+const defaultGlobalImage = 'https://files.catbox.moe/73h3u7.png';
+export const DEFAULT_BOT_NAME = '𝐊𝐀𝐘𝐀 𝐁𝐎𝐓';
 
 const settingDir = path.join(process.cwd(), 'setting');
 if (!fs.existsSync(settingDir)) {
