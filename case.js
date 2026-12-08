@@ -208,6 +208,13 @@ export default async function caseHandler(
 
         const type = getContentType(mek.message);
 
+        // Clic sur un bouton (le texte extrait est l'id du bouton)
+        const isButtonResponse = [
+            "interactiveResponseMessage",
+            "templateButtonReplyMessage",
+            "buttonsResponseMessage"
+        ].includes(type);
+
         let body = "";
 
         switch (type) {
@@ -367,6 +374,28 @@ export default async function caseHandler(
                             isCommand = true;
                         }
                     }
+                }
+            }
+        }
+
+        // ==========================================
+        // RÉPONSE AU MENU (numéro)
+        // Géré avant tout le reste : "1", "2"... ne sont pas des commandes
+        // ==========================================
+
+        if (!isCommand && body) {
+            const menuCmd = commands.get("menu");
+
+            if (
+                menuCmd &&
+                typeof menuCmd.handleReply === "function"
+            ) {
+                const handled = await menuCmd
+                    .handleReply(kaya, mek, from, body, ownerId)
+                    .catch(() => false);
+
+                if (handled) {
+                    return;
                 }
             }
         }
@@ -704,11 +733,14 @@ export default async function caseHandler(
 
         // ==========================================
         // ANTI FLOOD
+        // (plus court pour un clic de bouton : 1 s au lieu de 3 s)
         // ==========================================
+
+        const cooldownMs = isButtonResponse ? 1000 : 3000;
 
         const lastCommandTime = cooldownTracker.get(sender) || 0;
 
-        if (Date.now() - lastCommandTime < 3000) {
+        if (Date.now() - lastCommandTime < cooldownMs) {
             console.log(
                 chalk.yellow(
                     `[ANTI-FLOOD] Commande ${command} ignorée pour ${sender}`
@@ -775,22 +807,36 @@ export default async function caseHandler(
         // ==========================================
 
         try {
-            // Wrapper automatique pour forcer le reply (quoted: mek) si non spécifié
-            const originalSendMessage = kaya.sendMessage.bind(kaya);
+            // Proxy propre à CETTE commande : force le reply (quoted: mek)
+            // si non spécifié, sans modifier kaya.sendMessage globalement
+            // (l'ancienne version empilait un wrapper à chaque commande
+            // et forçait le quoted sur les envois des autres modules).
+            const kayaCmd = new Proxy(kaya, {
+                get(target, prop) {
+                    if (prop === "sendMessage") {
+                        return (jid, content, options = {}) =>
+                            target.sendMessage(
+                                jid,
+                                content,
+                                options.quoted
+                                    ? options
+                                    : { ...options, quoted: mek }
+                            );
+                    }
 
-            kaya.sendMessage = async (jid, content, options = {}) => {
-                if (!options.quoted) {
-                    options.quoted = mek;
+                    const value = Reflect.get(target, prop, target);
+
+                    return typeof value === "function"
+                        ? value.bind(target)
+                        : value;
                 }
-
-                return originalSendMessage(jid, content, options);
-            };
+            });
 
             if (typeof cmd.execute === "function") {
-                await cmd.execute(kaya, mek, from, args, prefix);
+                await cmd.execute(kayaCmd, mek, from, args, prefix);
 
             } else if (typeof cmd.run === "function") {
-                await cmd.run(kaya, mek, args, prefix);
+                await cmd.run(kayaCmd, mek, args, prefix);
             }
 
         } catch (cmdErr) {
