@@ -102,7 +102,7 @@ export default {
   name: 'fb',
   aliases: ['facebook', 'fbdl', 'fbreel'],
   description: 'Download a Facebook video or reel',
-  category: 'Downloader',
+  category: 'media',
   ownerOnly: false,
 
   async execute(kaya, mek, from, args, prefix) {

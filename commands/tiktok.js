@@ -6,7 +6,7 @@ export default {
   name: 'tiktok',
   alias: ['tt', 'ttdl'],
   description: 'Download a TikTok video without watermark.',
-  category: 'Download',
+  category: 'media',
 
   async execute(kaya, mek, from, args, prefix) {
     try {

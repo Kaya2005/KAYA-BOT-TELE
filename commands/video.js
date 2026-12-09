@@ -63,7 +63,7 @@ export default {
   name: 'video',
   aliases: ['ytmp4', 'ytv', 'ytvid'],
   description: 'Download a YouTube video by name or link',
-  category: 'Downloader',
+  category: 'media',
   ownerOnly: false,
 
   async execute(kaya, mek, from, args, prefix) {

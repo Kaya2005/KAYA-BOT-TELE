@@ -7,7 +7,7 @@ export default {
     name: 'ram',
     aliases: ['memory'],
     description: '📊 Show memory usage of the bot',
-    category: 'Admin',
+    category: 'Owner',
     ownerOnly: true,
 
     async execute(kaya, mek, from) {

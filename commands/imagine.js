@@ -1,44 +1,118 @@
-// ==================== commands/imagine.js ====================
+
 import axios from 'axios';
+
+// ==========================================
+// AMÉLIORATION DU PROMPT
+// ==========================================
+
+function enhancePrompt(prompt) {
+    const qualityEnhancers = [
+        'high quality',
+        'detailed',
+        'masterpiece',
+        'best quality',
+        'ultra realistic',
+        '4k',
+        'highly detailed',
+        'professional photography',
+        'cinematic lighting',
+        'sharp focus'
+    ];
+
+    const shuffled = [...qualityEnhancers]
+        .sort(() => Math.random() - 0.5);
+
+    const numEnhancers = Math.floor(Math.random() * 2) + 3;
+
+    return `${prompt}, ${shuffled.slice(0, numEnhancers).join(', ')}`;
+}
+
+// ==========================================
+// EXTRACTION DU PROMPT
+// ==========================================
+
+function getImagePrompt(mek, args, prefix) {
+    const rawText =
+        mek.message?.conversation ||
+        mek.message?.extendedTextMessage?.text ||
+        '';
+
+    if (rawText) {
+        const escapedPrefix = String(prefix || '.')
+            .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+        const commandRegex = new RegExp(
+            `^\\s*${escapedPrefix}imagine\\b`,
+            'i'
+        );
+
+        return rawText.replace(commandRegex, '').trim();
+    }
+
+    return Array.isArray(args)
+        ? args.join(' ').trim()
+        : String(args || '').trim();
+}
+
+// ==========================================
+// IMAGINE COMMAND
+// ==========================================
 
 export default {
     name: 'imagine',
-    aliases: ['imagegen', 'genimg', 'ai7'],
-    description: '🎨 Génère une image à partir d’un texte',
+    aliases: ['aiimage', 'draw'],
     category: 'AI',
+    description: 'Generate AI images.',
 
     async execute(kaya, mek, from, args, prefix) {
         try {
-            const prompt = args.join(' ');
-            if (!prompt) {
-                return await kaya.sendMessage(from, { 
-                    text: `❌ Veuillez fournir une description pour l'image.\n\n*Exemple :* \`${prefix}imagine un magnifique coucher de soleil\`` 
-                }, { quoted: mek });
+            const imagePrompt = getImagePrompt(mek, args, prefix);
+
+            if (!imagePrompt) {
+                return await kaya.sendMessage(
+                    from,
+                    {
+                        text: `Example: ${prefix}imagine a beautiful sunset`
+                    },
+                    { quoted: mek }
+                );
             }
 
-            // Message d'attente
-            await kaya.sendMessage(from, { text: '⏳ Génération de l’image en cours...' }, { quoted: mek });
+            const enhancedPrompt = enhancePrompt(imagePrompt);
 
-            // Appel API
-            const baseUrl = 'https://api.dreaded.site/api/imagine';
-            const res = await axios.get(baseUrl, { params: { text: prompt }, timeout: 30000 });
-            const imageUrl = res.data?.result;
+            const response = await axios.get(
+                `https://shizoapi.onrender.com/api/ai/imagine?apikey=shizo&query=${encodeURIComponent(enhancedPrompt)}`,
+                {
+                    responseType: 'arraybuffer',
+                    timeout: 120000
+                }
+            );
 
-            if (!imageUrl) {
-                return await kaya.sendMessage(from, { text: '❌ Échec de la génération de l’image.' }, { quoted: mek });
+            const imageBuffer = Buffer.from(response.data);
+
+            if (!imageBuffer.length) {
+                throw new Error('Empty image response');
             }
 
-            // Envoi de l'image générée avec ton design
-            await kaya.sendMessage(from, {
-                image: { url: imageUrl },
-                caption: `╭═══〘 *AI IMAGE* 〙═══⊷❍
-┃✯│ 🎨 *Prompt:* ${prompt}
-╰══════════════════⊷❍`
-            }, { quoted: mek });
+            // Envoyer uniquement l'image
+            await kaya.sendMessage(
+                from,
+                {
+                    image: imageBuffer
+                },
+                { quoted: mek }
+            );
 
-        } catch (err) {
-            console.error('❌ Erreur dans imagine.js :', err);
-            await kaya.sendMessage(from, { text: `⚠️ Une erreur est survenue : ${err.message}` }, { quoted: mek });
+        } catch (error) {
+            console.error('❌ Imagine error:', error);
+
+            await kaya.sendMessage(
+                from,
+                {
+                    text: '❌ Image generation failed.'
+                },
+                { quoted: mek }
+            );
         }
     }
 };

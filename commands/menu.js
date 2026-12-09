@@ -7,93 +7,164 @@ import checkAdminOrOwner from '../setting/checkAdminOrOwner.js';
 import { toSmallCaps, boxMessage } from '../setting/theme.js';
 
 // ==========================================
-// ÉTAT : menus en attente d'une réponse
-// clé = id exact du message menu
+// MENUS EN ATTENTE
 // ==========================================
+
 const pending = new Map();
-const TTL = 10 * 60 * 1000; // 10 minutes
+const TTL = 10 * 60 * 1000;
 
 function prune() {
     const now = Date.now();
 
-    for (const [k, v] of pending) {
-        if (v.expires < now) pending.delete(k);
+    for (const [key, value] of pending) {
+        if (value.expires < now) pending.delete(key);
     }
 }
 
-// Small caps sans accents
-const sc = (str) =>
-    toSmallCaps(
-        String(str).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    );
-
 // ==========================================
-// BLOCS DE TEXTE
+// TEXTE EN GRAS STYLISÉ
 // ==========================================
 
-// En-tête
-function buildHeader({ name, prefix, totalCmds, botName }) {
-    const content = [
-        `👤 ${sc('user')} : ${name}`,
-        `🔰 ${sc('prefix')} : ${prefix || '-'}`,
-        `📚 ${sc('cmds')} : ${totalCmds}`,
-        `⚡ ${sc('version')} : v${BOT_VERSION}`
-    ].join('\n');
+function toBoldSerif(str) {
+    const normal = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    const bold = '𝐀𝐁𝐂𝐃𝐄𝐅𝐆𝐇𝐈𝐉𝐊𝐋𝐌𝐍𝐎𝐏𝐐𝐑𝐒𝐓𝐔𝐕𝐖𝐗𝐘𝐙𝐚𝐛𝐜𝐝𝐞𝐟𝐠𝐡𝐢𝐣𝐤𝐥𝐦𝐧𝐨𝐩𝐪𝐫𝐬𝐭𝐮𝐯𝐰𝐱𝐲𝐳𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗';
 
-    return boxMessage(botName || 'menu', content, '🤖');
+    return String(str).split('').map(char => {
+        const index = normal.indexOf(char);
+        return index === -1 ? char : bold[index];
+    }).join('');
 }
 
-// Sommaire numéroté
-const num = (n) => String(n);
+// ==========================================
+// INFORMATIONS DU BOT
+// ==========================================
 
-function buildIndexText({ cats }) {
-    const lines = [`${num(0)} ❯ ${sc('all menu')}`];
+function buildOwnerInfo({ name, prefix, totalCmds }) {
+    return [
+        `> ╭────↯`,
+        `> ➠ *𝙾𝚆𝙽𝙴𝚁:* ${name}`,
+        `> ➠ *𝙿𝚁𝙴𝙵𝙸𝚇:* ${prefix || 'Sans préfixe'}`,
+        `> ➠ *𝙲𝙼𝙳𝚂:* ${totalCmds}`,
+        `> ➠ *𝚅𝙴𝚁𝚂𝙸𝙾𝙽:* v${BOT_VERSION}`,
+        `> ╰────↯`
+    ].join('\n');
+}
 
-    cats.forEach((cat, i) => {
-        lines.push(`${num(i + 1)} ❯ ${sc(`${cat} menu`)}`);
+// ==========================================
+// CONSTRUCTION DU MENU PRINCIPAL
+// ==========================================
+
+function buildMainMenu({ name, prefix, totalCmds, botName, cats }) {
+    const lines = [
+        `*${toBoldSerif(botName || 'KAYA BOT')}*`,
+        buildOwnerInfo({ name, prefix, totalCmds }),
+        '',
+        `       📂 ${toSmallCaps('main menu')}`,
+        `0 ➠ ${toSmallCaps('all menu')}`
+    ];
+
+    cats.forEach((cat, index) => {
+        lines.push(`${index + 1} ➠ ${toSmallCaps(`${cat} menu`)}`);
     });
 
-    return boxMessage('main menu', lines.join('\n'), '🗂️') +
-        `\n\n💡 ${sc('reply with the number')}`;
+    lines.push('');
+    lines.push(`Reply with a number (0-${cats.length}) .`);
+
+    return lines.join('\n');
 }
 
-// Commandes d'une catégorie
+// ==========================================
+// BOUTON DU MENU PRINCIPAL UNIQUEMENT
+// SANS DESCRIPTION
+// ==========================================
+
+function buildMenuButtons(cats) {
+    const rows = [
+        {
+            id: 'MENU_CATEGORY_ALL',
+            title: 'ALL MENU'
+        }
+    ];
+
+    cats.forEach((cat) => {
+        rows.push({
+            id: `MENU_CATEGORY_${cat}`,
+            title: cat
+        });
+    });
+
+    const sections = [];
+
+    for (let i = 0; i < rows.length; i += 10) {
+        sections.push({
+            title: i === 0 ? 'Kaya Bot Categories' : 'More Categories',
+            rows: rows.slice(i, i + 10)
+        });
+    }
+
+    return [{
+        name: 'single_select',
+        buttonParamsJson: JSON.stringify({
+            title: 'Select Category',
+            sections
+        })
+    }];
+}
+
+// ==========================================
+// COMMANDES D'UNE CATÉGORIE
+// ==========================================
+
 function buildCategoryText({ cat, cmds = [], prefix }) {
     if (!cmds.length) return '';
 
-    const lines = cmds.map(c => `❯ ${prefix}${c.toLowerCase()}`).join('\n');
+    const lines = cmds.map(command =>
+        `❯ ${prefix}${command.toLowerCase()}`
+    );
 
-    return boxMessage(`${cat} menu`, lines, '📂');
+    return boxMessage(
+        `${cat} menu`,
+        lines.join('\n'),
+        '📂'
+    );
 }
 
 // ==========================================
-// LECTURE DES COMMANDES PAR CATÉGORIE
+// CHARGEMENT DES CATÉGORIES
 // ==========================================
+
 async function loadCategories() {
     const commandsDir = path.join(process.cwd(), 'commands');
     const categories = {};
 
     if (!fs.existsSync(commandsDir)) return categories;
 
-    const files = fs.readdirSync(commandsDir).filter(f => f.endsWith('.js'));
+    const files = fs.readdirSync(commandsDir)
+        .filter(file => file.endsWith('.js'));
 
     for (const file of files) {
         try {
-            const cmd = await import(`file://${path.join(commandsDir, file)}`);
+            const filePath = path.join(commandsDir, file);
+            const cmd = await import(`file://${filePath}`);
             const command = cmd.default || cmd;
 
             if (!command?.name) continue;
 
             const cat = (command.category || 'General').toUpperCase();
 
-            if (!categories[cat]) categories[cat] = [];
+            if (!categories[cat]) {
+                categories[cat] = [];
+            }
 
             if (!categories[cat].includes(command.name.toLowerCase())) {
                 categories[cat].push(command.name.toLowerCase());
             }
 
-        } catch (e) {
-            console.error(`Erreur lors du chargement de ${file} dans menu.js :`, e);
+        } catch (error) {
+            console.error(
+                `Erreur lors du chargement de ${file} dans menu.js :`,
+                error
+            );
         }
     }
 
@@ -103,14 +174,16 @@ async function loadCategories() {
 // ==========================================
 // COMMANDE MENU
 // ==========================================
+
 export default {
     name: 'menu',
     category: 'General',
     description: 'Display the full list of commands.',
 
     // ======================================
-    // .menu -> envoie le sommaire
+    // MENU PRINCIPAL AVEC BOUTON
     // ======================================
+
     async execute(kaya, mek, from, args, prefix) {
         try {
             const userId = mek.sender;
@@ -130,44 +203,57 @@ export default {
             );
 
             const totalCmds = Object.values(categories).reduce(
-                (a, b) => a + b.length,
+                (total, commands) => total + commands.length,
                 0
             );
 
-            const caption =
-                `${buildHeader({ name, prefix, totalCmds, botName })}\n\n` +
-                `${buildIndexText({ cats })}`;
+            const caption = buildMainMenu({
+                name,
+                prefix,
+                totalCmds,
+                botName,
+                cats
+            });
 
+            const entry = {
+                cats,
+                categories,
+                prefix,
+                totalCmds,
+                botName,
+                from,
+                expires: Date.now() + TTL
+            };
+
+            // Bouton uniquement sur le menu principal
             const sent = await sendWithBotImage(
                 kaya,
                 from,
                 ownerId,
-                { caption },
+                {
+                    caption,
+                    footer: '\u200B',
+                    interactiveButtons: buildMenuButtons(cats)
+                },
                 { quoted: mek }
             );
 
-            // Mémoriser uniquement l'identifiant exact du menu
-            prune();
-
             if (sent?.key?.id) {
-                pending.set(sent.key.id, {
-                    cats,
-                    categories,
-                    prefix,
-                    totalCmds,
-                    botName,
-                    from,
-                    expires: Date.now() + TTL
-                });
+                prune();
+                pending.set(sent.key.id, entry);
             }
 
-        } catch (err) {
-            console.error('❌ Erreur dans menu.js :', err);
+        } catch (error) {
+            console.error('❌ Erreur dans menu.js :', error);
 
             await kaya.sendMessage(
                 from,
                 {
-                    text: '⚠️ An error occurred while generating the menu.'
+                    text: boxMessage(
+                        'error',
+                        'An error occurred while generating the menu.',
+                        '❌'
+                    )
                 },
                 { quoted: mek }
             );
@@ -177,36 +263,40 @@ export default {
     // ======================================
     // RÉPONSE AU MENU
     // ======================================
+
     async handleReply(kaya, mek, from, body, ownerId) {
         try {
             const text = (body || '').trim();
 
-            if (!/^\d{1,3}$/.test(text)) return false;
+            const isNumber = /^\d{1,3}$/.test(text);
+            const isCategorySelection = text.startsWith('MENU_CATEGORY_');
 
-            // Vérifier que le message est une réponse
+            if (!isNumber && !isCategorySelection) return false;
+
             const stanzaId =
                 mek.msg?.contextInfo?.stanzaId ||
-                mek.message?.extendedTextMessage?.contextInfo?.stanzaId;
+                mek.message?.extendedTextMessage?.contextInfo?.stanzaId ||
+                mek.message?.interactiveResponseMessage?.contextInfo?.stanzaId ||
+                mek.message?.templateButtonReplyMessage?.contextInfo?.stanzaId ||
+                mek.message?.buttonsResponseMessage?.contextInfo?.stanzaId;
 
             if (!stanzaId) return false;
 
-            // Retrouver uniquement le menu correspondant
             const entry = pending.get(stanzaId);
 
             if (!entry) return false;
 
-            // Vérifier l'expiration
             if (entry.expires < Date.now()) {
                 pending.delete(stanzaId);
                 return false;
             }
 
-            // Vérifier la conversation
             if (entry.from !== from) return false;
 
             // ======================================
             // PERMISSIONS
             // ======================================
+
             const sender = mek.sender;
             const isGroup = from.endsWith('@g.us');
 
@@ -238,9 +328,8 @@ export default {
             }
 
             // ======================================
-            // TRAITEMENT DU NUMÉRO
+            // DONNÉES DU MENU
             // ======================================
-            const n = parseInt(text, 10);
 
             const {
                 cats,
@@ -250,12 +339,57 @@ export default {
                 botName
             } = entry;
 
-            const name = mek.pushName || sender.split('@')[0];
+            let selectedCategory = null;
+            let showAll = false;
+
+            // ======================================
+            // TRAITEMENT DE LA SÉLECTION
+            // ======================================
+
+            if (isCategorySelection) {
+                const selected = text.replace('MENU_CATEGORY_', '');
+
+                if (selected === 'ALL') {
+                    showAll = true;
+                } else if (cats.includes(selected)) {
+                    selectedCategory = selected;
+                } else {
+                    return true;
+                }
+
+            } else {
+                const number = parseInt(text, 10);
+
+                if (number === 0) {
+                    showAll = true;
+
+                } else if (number >= 1 && number <= cats.length) {
+                    selectedCategory = cats[number - 1];
+
+                } else {
+                    await kaya.sendMessage(
+                        from,
+                        {
+                            text: boxMessage(
+                                'error',
+                                `Choose a number between 0 and ${cats.length}.`,
+                                '❌'
+                            )
+                        },
+                        { quoted: mek }
+                    );
+
+                    return true;
+                }
+            }
+
+            // ======================================
+            // CONSTRUIRE LE CONTENU
+            // ======================================
 
             let caption;
 
-            if (n === 0) {
-                // Menu complet
+            if (showAll) {
                 const all = cats
                     .map(cat =>
                         buildCategoryText({
@@ -264,58 +398,51 @@ export default {
                             prefix
                         })
                     )
+                    .filter(Boolean)
                     .join('\n\n');
 
-                caption =
-                    `${buildHeader({
-                        name,
+                caption = [
+                    `*${toBoldSerif(botName || 'KAYA BOT')}*`,
+                    buildOwnerInfo({
+                        name: mek.pushName || sender.split('@')[0],
                         prefix,
-                        totalCmds,
-                        botName
-                    })}\n\n${all}`;
-
-            } else if (n >= 1 && n <= cats.length) {
-                // Menu d'une catégorie
-                const cat = cats[n - 1];
-
-                caption =
-                    `${buildCategoryText({
-                        cat,
-                        cmds: categories[cat],
-                        prefix
-                    })}\n\n↩️ ${sc('reply to the menu with another number')}`;
+                        totalCmds
+                    }),
+                    '',
+                    all
+                ].join('\n');
 
             } else {
-                await kaya.sendMessage(
-                    from,
-                    {
-                        text: `❌ Invalid number. Choose between 0 and ${cats.length}.`
-                    },
-                    { quoted: mek }
-                );
-
-                return true;
+                caption = buildCategoryText({
+                    cat: selectedCategory,
+                    cmds: categories[selectedCategory],
+                    prefix
+                });
             }
 
             // ======================================
-            // ENVOI ET ENREGISTREMENT DU NOUVEAU MENU
+            // ENVOI SANS BOUTON ET SANS FOOTER
             // ======================================
+
             const sent = await sendWithBotImage(
                 kaya,
                 from,
                 ownerId,
-                { caption },
+                {
+                    caption,
+                    footer: '\u200B'
+                },
                 { quoted: mek }
             );
 
-            // Permettre de répondre aussi au nouveau menu
+            const newEntry = {
+                ...entry,
+                expires: Date.now() + TTL
+            };
+
             if (sent?.key?.id) {
                 prune();
-
-                pending.set(sent.key.id, {
-                    ...entry,
-                    expires: Date.now() + TTL
-                });
+                pending.set(sent.key.id, newEntry);
             }
 
             return true;

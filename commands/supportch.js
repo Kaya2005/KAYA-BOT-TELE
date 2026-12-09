@@ -10,7 +10,7 @@ export default {
     name: 'supportch',
     aliases: ['supportchannel'],
     description: '📢 React to channel posts of KAYA bot users with your number',
-    category: 'Admin',
+    category: 'Owner',
     ownerOnly: true,
 
     async execute(kaya, mek, from, args, prefix) {

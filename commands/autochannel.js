@@ -141,7 +141,7 @@ export default {
     name: 'autochannel',
     aliases: ['autochannelreact', 'channelreact'],
     description: '📢 Automatic reaction to your posts in WhatsApp channels',
-    category: 'Admin',
+    category: 'Owner',
     ownerOnly: true,
 
     async execute(kaya, mek, from, args, prefix) {

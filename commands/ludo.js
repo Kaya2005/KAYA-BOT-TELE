@@ -551,7 +551,7 @@ export default {
     name: 'ludo',
     aliases: ['ludogame'],
     description: 'Graphical interactive Ludo game',
-    category: 'Games',
+    category: 'Fun',
 
     async execute(kaya, mek, from, args, prefix) {
 

@@ -123,7 +123,7 @@ export default {
   name: 'song',
   aliases: ['play', 'mp3', 'ytmp3'],
   description: 'Download a song from YouTube by name or link',
-  category: 'Downloader',
+  category: 'media',
   ownerOnly: false,
 
   async execute(kaya, mek, from, args, prefix) {

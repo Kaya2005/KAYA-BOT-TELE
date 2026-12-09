@@ -4,7 +4,7 @@ import { boxMessage, errorBox } from '../setting/theme.js';
 export default {
   name: 'ppcp',
   aliases: ['ppcouple'],
-  category: 'anime',
+  category: 'Fun',
   description: 'Generar imágenes para amistades o parejas.',
 
   async execute(kaya, mek, from, args, prefix) {

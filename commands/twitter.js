@@ -139,7 +139,7 @@ export default {
   name: 'twitter',
   aliases: ['x', 'xdl', 'tw'],
   description: 'Download media from a Twitter / X post',
-  category: 'Downloader',
+  category: 'media',
   ownerOnly: false,
 
   async execute(kaya, mek, from, args, prefix) {
