@@ -56,7 +56,7 @@ export default {
             }
 
             const packName = url.split('/').pop();
-            const botToken = '8573048627:AAFDdZftcCTJCru2HxbsowjdpfjrJzE2aMw';
+            const botToken = '8573048627:AAHCF_6A9JFW_NtEoLo2haDTXbgFrGNC4jc';
 
             const res = await fetch(
                 `https://api.telegram.org/bot${botToken}/getStickerSet?name=${packName}`
