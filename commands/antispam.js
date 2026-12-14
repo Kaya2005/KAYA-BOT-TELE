@@ -1,7 +1,7 @@
 
 // ==========================================
 // KAYA-MD — ANTISPAM
-// Interactive buttons + Delete / Warn / Kick
+// REPLY SYSTEM + DELETE / WARN / KICK
 // ==========================================
 
 import { getSetting, setSetting } from '../setting.js';
@@ -13,6 +13,43 @@ const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 const MESSAGE_LIMIT = 8;
 const TIME_WINDOW = 5000;
 const MAX_WARNINGS = 3;
+
+// ==========================================
+// REPLY MANAGER
+// ==========================================
+
+const pending = new Map();
+const TTL = 10 * 60 * 1000;
+
+// Remove expired reply sessions.
+function prune() {
+    const now = Date.now();
+
+    for (const [id, data] of pending) {
+        if (data.expires <= now) {
+            pending.delete(id);
+        }
+    }
+}
+
+// Get quoted menu message ID.
+function getStanzaId(mek) {
+    return (
+        mek?.msg?.contextInfo?.stanzaId ||
+        mek?.message?.extendedTextMessage?.contextInfo?.stanzaId ||
+        mek?.message?.imageMessage?.contextInfo?.stanzaId ||
+        mek?.message?.videoMessage?.contextInfo?.stanzaId ||
+        mek?.message?.interactiveResponseMessage?.contextInfo?.stanzaId ||
+        mek?.message?.templateButtonReplyMessage?.contextInfo?.stanzaId ||
+        mek?.message?.buttonsResponseMessage?.contextInfo?.stanzaId ||
+        mek?.message?.ephemeralMessage?.message?.extendedTextMessage?.contextInfo?.stanzaId ||
+        null
+    );
+}
+
+// ==========================================
+// CONFIGURATION
+// ==========================================
 
 const MODE_LABEL = {
     delete: 'Delete messages',
@@ -26,113 +63,163 @@ const getOwnerId = (kaya) =>
         : '';
 
 // ==========================================
-// BUTTONS
-// ==========================================
-
-function buildButtons(prefix) {
-    const c = `${prefix}antispam`;
-
-    return [{
-        name: 'single_select',
-        buttonParamsJson: JSON.stringify({
-            title: '🛡️ Antispam Options',
-            sections: [
-                {
-                    title: 'Protection Mode',
-                    rows: [
-                        {
-                            id: `${c} on`,
-                            title: '🟢 DELETE',
-                            description: 'Delete spam messages'
-                        },
-                        {
-                            id: `${c} warn`,
-                            title: '⚠️ WARN',
-                            description: `Delete + warnings, remove at ${MAX_WARNINGS}`
-                        },
-                        {
-                            id: `${c} kick`,
-                            title: '🚪 KICK',
-                            description: 'Delete + immediately remove sender'
-                        },
-                        {
-                            id: `${c} off`,
-                            title: '🔴 OFF',
-                            description: 'Disable antispam'
-                        }
-                    ]
-                },
-                {
-                    title: 'Information',
-                    rows: [
-                        {
-                            id: `${c} status`,
-                            title: '📊 STATUS',
-                            description: 'View protection status'
-                        },
-                        {
-                            id: `${c} reset`,
-                            title: '🔄 RESET',
-                            description: 'Reset all group warnings'
-                        }
-                    ]
-                }
-            ]
-        })
-    }];
-}
-
-// ==========================================
 // STATUS
 // ==========================================
 
-function buildStatus(ownerId, groupId) {
-    const config = getSetting(
+function getConfig(ownerId, groupId) {
+    return getSetting(
         ownerId,
         'antispam',
         { enabled: false, mode: 'delete' },
         groupId
     );
+}
 
-    let content =
+function buildStatus(ownerId, groupId) {
+    const config = getConfig(ownerId, groupId);
+
+    return (
         `• *Status:* ${config.enabled ? '✅ Enabled' : '❌ Disabled'}\n` +
-        `• *Mode:* ${MODE_LABEL[config.mode] || 'Delete'}\n` +
+        `• *Mode:* ${MODE_LABEL[config.mode] || 'Delete messages'}\n` +
         `• *Limit:* ${MESSAGE_LIMIT} messages\n` +
         `• *Interval:* ${TIME_WINDOW / 1000} seconds\n` +
-        `• *Max warnings:* ${MAX_WARNINGS}`;
-
-    return content;
+        `• *Max warnings:* ${MAX_WARNINGS}`
+    );
 }
 
 // ==========================================
-// MENU
+// REPLY MENU
 // ==========================================
 
-async function sendMenu(kaya, mek, from, ownerId, groupId, prefix) {
-    const content = buildStatus(ownerId, groupId);
+async function sendMenu(kaya, mek, from, ownerId, groupId) {
+    prune();
 
-    try {
-        return await kaya.sendMessage(from, {
-            text: boxMessage('KAYA ANTISPAM', content, '🛡️'),
-            footer: 'Kaya-MD',
-            interactiveButtons: buildButtons(prefix)
-        }, { quoted: mek });
+    const content =
+        `${buildStatus(ownerId, groupId)}\n\n` +
+        `📌 *REPLY OPTIONS*\n\n` +
+        `1 ➠ 🗑️ DELETE\n` +
+        `2 ➠ ⚠️ WARN\n` +
+        `3 ➠ 🚪 KICK\n` +
+        `4 ➠ 🔴 OFF\n` +
+        `5 ➠ 📊 STATUS\n` +
+        `6 ➠ 🔄 RESET WARNINGS\n\n` +
+        `Reply with a number to select an option.`;
 
-    } catch (err) {
-        console.error('Antispam buttons error:', err?.message || err);
+    const sent = await kaya.sendMessage(from, {
+        text: boxMessage('KAYA ANTISPAM', content, '🛡️')
+    }, { quoted: mek });
 
-        const menu =
-            `• ${prefix}antispam on\n` +
-            `• ${prefix}antispam warn\n` +
-            `• ${prefix}antispam kick\n` +
-            `• ${prefix}antispam off\n` +
-            `• ${prefix}antispam status\n` +
-            `• ${prefix}antispam reset`;
+    if (sent?.key?.id) {
+        pending.set(sent.key.id, {
+            from,
+            expires: Date.now() + TTL
+        });
+    }
 
-        return await kaya.sendMessage(from, {
-            text: boxMessage('KAYA ANTISPAM', menu, '🛡️')
+    return sent;
+}
+
+// ==========================================
+// APPLY REPLY SELECTION
+// ==========================================
+
+async function applySelection(
+    kaya,
+    mek,
+    from,
+    ownerId,
+    groupId,
+    choice
+) {
+    // DELETE MODE
+    if (choice === '1') {
+        setSetting(ownerId, 'antispam', {
+            enabled: true,
+            mode: 'delete'
+        }, groupId);
+
+        return kaya.sendMessage(from, {
+            text: successBox(
+                `Antispam enabled successfully.\n\n` +
+                `• Mode: *${MODE_LABEL.delete}*\n` +
+                `• Limit: *${MESSAGE_LIMIT} messages / ${TIME_WINDOW / 1000}s*`
+            )
         }, { quoted: mek });
     }
+
+    // WARN MODE
+    if (choice === '2') {
+        setSetting(ownerId, 'antispam', {
+            enabled: true,
+            mode: 'warn'
+        }, groupId);
+
+        return kaya.sendMessage(from, {
+            text: successBox(
+                `Antispam enabled successfully.\n\n` +
+                `• Mode: *${MODE_LABEL.warn}*\n` +
+                `• Limit: *${MESSAGE_LIMIT} messages / ${TIME_WINDOW / 1000}s*\n` +
+                `• Remove after: *${MAX_WARNINGS} warnings*`
+            )
+        }, { quoted: mek });
+    }
+
+    // KICK MODE
+    if (choice === '3') {
+        setSetting(ownerId, 'antispam', {
+            enabled: true,
+            mode: 'kick'
+        }, groupId);
+
+        return kaya.sendMessage(from, {
+            text: successBox(
+                `Antispam enabled successfully.\n\n` +
+                `• Mode: *${MODE_LABEL.kick}*\n` +
+                `• Limit: *${MESSAGE_LIMIT} messages / ${TIME_WINDOW / 1000}s*`
+            )
+        }, { quoted: mek });
+    }
+
+    // DISABLE
+    if (choice === '4') {
+        setSetting(ownerId, 'antispam', {
+            enabled: false,
+            mode: 'delete'
+        }, groupId);
+
+        return kaya.sendMessage(from, {
+            text: boxMessage(
+                'KAYA ANTISPAM',
+                'Protection disabled.',
+                '❌'
+            )
+        }, { quoted: mek });
+    }
+
+    // STATUS
+    if (choice === '5') {
+        return kaya.sendMessage(from, {
+            text: boxMessage(
+                'ANTISPAM STATUS',
+                buildStatus(ownerId, groupId),
+                '📊'
+            )
+        }, { quoted: mek });
+    }
+
+    // RESET WARNINGS
+    if (choice === '6') {
+        global.spamWarnings ??= {};
+        global.spamWarnings[from] = {};
+
+        return kaya.sendMessage(from, {
+            text: successBox(
+                'All antispam warnings have been reset.'
+            )
+        }, { quoted: mek });
+    }
+
+    return false;
 }
 
 // ==========================================
@@ -153,6 +240,10 @@ export default {
             const groupId = from.split('@')[0];
             const action = args[0]?.toLowerCase();
 
+            // ======================================
+            // DIRECT COMMANDS
+            // ======================================
+
             if (['on', 'delete', 'warn', 'kick'].includes(action)) {
                 const mode = action === 'on' || action === 'delete'
                     ? 'delete'
@@ -165,11 +256,14 @@ export default {
 
                 return await kaya.sendMessage(from, {
                     text: successBox(
-                        `Antispam enabled successfully.\n\n• Mode: *${MODE_LABEL[mode]}*\n• Limit: *${MESSAGE_LIMIT} messages / ${TIME_WINDOW / 1000}s*`
+                        `Antispam enabled successfully.\n\n` +
+                        `• Mode: *${MODE_LABEL[mode]}*\n` +
+                        `• Limit: *${MESSAGE_LIMIT} messages / ${TIME_WINDOW / 1000}s*`
                     )
                 }, { quoted: mek });
             }
 
+            // Disable protection
             if (action === 'off') {
                 setSetting(ownerId, 'antispam', {
                     enabled: false,
@@ -185,6 +279,7 @@ export default {
                 }, { quoted: mek });
             }
 
+            // Display status
             if (action === 'status') {
                 return await kaya.sendMessage(from, {
                     text: boxMessage(
@@ -195,33 +290,135 @@ export default {
                 }, { quoted: mek });
             }
 
+            // Reset warnings
             if (action === 'reset') {
-                const key = `${from}`;
-
-                if (global.spamWarnings) {
-                    global.spamWarnings[key] = {};
-                }
+                global.spamWarnings ??= {};
+                global.spamWarnings[from] = {};
 
                 return await kaya.sendMessage(from, {
-                    text: successBox('All antispam warnings have been reset.')
+                    text: successBox(
+                        'All antispam warnings have been reset.'
+                    )
                 }, { quoted: mek });
             }
 
-            await sendMenu(
+            // Show reply menu
+            return await sendMenu(
                 kaya,
                 mek,
                 from,
                 ownerId,
-                groupId,
-                prefix
+                groupId
             );
 
         } catch (err) {
             console.error('Antispam command error:', err);
 
-            await kaya.sendMessage(from, {
+            return await kaya.sendMessage(from, {
                 text: errorBox('Antispam error.')
             }, { quoted: mek }).catch(() => {});
+        }
+    },
+
+    // ==========================================
+    // UNIVERSAL REPLY HANDLER
+    // ==========================================
+
+    async handleReply(kaya, mek, from, body, ownerId) {
+        try {
+            prune();
+
+            const choice = String(body || '').trim();
+
+            // Only accept the six menu options.
+            if (!['1', '2', '3', '4', '5', '6'].includes(choice)) {
+                return false;
+            }
+
+            const stanzaId = getStanzaId(mek);
+
+            if (!stanzaId) {
+                return false;
+            }
+
+            const entry = pending.get(stanzaId);
+
+            if (!entry) {
+                return false;
+            }
+
+            if (entry.expires <= Date.now()) {
+                pending.delete(stanzaId);
+                return false;
+            }
+
+            if (entry.from !== from) {
+                return false;
+            }
+
+            // ======================================
+            // ADMIN / OWNER CHECK
+            // ======================================
+
+            const sender =
+                mek.sender ||
+                mek.key?.participant ||
+                mek.key?.remoteJid;
+
+            const status = await checkAdminOrOwner(
+                kaya,
+                from,
+                sender
+            );
+
+            const metadata = await kaya.groupMetadata(from).catch(() => null);
+
+            const participant = metadata?.participants?.find(p =>
+                p.id === sender ||
+                p.phoneNumber === sender ||
+                p.lid === sender
+            );
+
+            const sudoList = getSetting(ownerId, 'sudo_list', []);
+
+            const isSudo =
+                Array.isArray(sudoList) &&
+                sudoList.includes(sender);
+
+            const isAuthorized =
+                status?.isBotOwner ||
+                status?.isAdmin ||
+                participant?.admin ||
+                participant?.isSuperAdmin ||
+                isSudo;
+
+            if (!isAuthorized) {
+                return kaya.sendMessage(from, {
+                    text: errorBox(
+                        '⛔ Only group admins, bot owner or sudo users can use this menu.'
+                    )
+                }, { quoted: mek });
+            }
+
+            // IMPORTANT:
+            // Do not delete the menu after a successful selection.
+            // The same menu remains usable for 10 minutes.
+
+            const groupId = from.split('@')[0];
+            const actualOwnerId = ownerId || getOwnerId(kaya);
+
+            return await applySelection(
+                kaya,
+                mek,
+                from,
+                actualOwnerId,
+                groupId,
+                choice
+            );
+
+        } catch (err) {
+            console.error('Antispam reply error:', err);
+            return false;
         }
     },
 
@@ -237,12 +434,7 @@ export default {
             const ownerId = getOwnerId(kaya);
             const groupId = from.split('@')[0];
 
-            const config = getSetting(
-                ownerId,
-                'antispam',
-                { enabled: false, mode: 'delete' },
-                groupId
-            );
+            const config = getConfig(ownerId, groupId);
 
             if (!config.enabled) return;
 
@@ -289,12 +481,18 @@ export default {
 
             const mode = config.mode || 'delete';
 
+            // ======================================
             // DELETE MODE
+            // ======================================
+
             if (mode === 'delete') {
                 return;
             }
 
+            // ======================================
             // KICK MODE
+            // ======================================
+
             if (mode === 'kick') {
                 await delay(1000);
 
@@ -312,7 +510,10 @@ export default {
                 return;
             }
 
+            // ======================================
             // WARN MODE
+            // ======================================
+
             if (mode === 'warn') {
                 const warnings = (global.spamWarnings[from][sender] || 0) + 1;
 

@@ -1,203 +1,609 @@
-// antilink.js
-import { getSetting, setSetting } from "../setting.js";
-import { boxMessage, errorBox, successBox } from "../setting/theme.js";
-import { getString } from "../setting/language.js";
 
-// Fonction pour simuler un délai humain (Anti-Ban)
+// ==========================================
+// commands/antilink.js
+// ANTILINK - REPLY SYSTEM
+// ==========================================
+
+import { getSetting, setSetting } from '../setting.js';
+import {
+    boxMessage,
+    errorBox,
+    successBox,
+    usageBox
+} from '../setting/theme.js';
+import { getString } from '../setting/language.js';
+import checkAdminOrOwner from '../setting/checkAdminOrOwner.js';
+
+// ==========================================
+// DELAY
+// ==========================================
+
 const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-// 🔄 MAPPING DES COMMANDES SELON LA LANGUE (FR/EN)
+// ==========================================
+// REPLY MANAGER
+// ==========================================
+
+const pending = new Map();
+const TTL = 10 * 60 * 1000;
+
+// Remove expired reply sessions.
+function prune() {
+    const now = Date.now();
+
+    for (const [key, value] of pending) {
+        if (value.expires < now) {
+            pending.delete(key);
+        }
+    }
+}
+
+// Get the ID of the quoted menu message.
+function getStanzaId(mek) {
+    return (
+        mek?.msg?.contextInfo?.stanzaId ||
+        mek?.message?.extendedTextMessage?.contextInfo?.stanzaId ||
+        mek?.message?.imageMessage?.contextInfo?.stanzaId ||
+        mek?.message?.videoMessage?.contextInfo?.stanzaId ||
+        mek?.message?.interactiveResponseMessage?.contextInfo?.stanzaId ||
+        mek?.message?.templateButtonReplyMessage?.contextInfo?.stanzaId ||
+        mek?.message?.buttonsResponseMessage?.contextInfo?.stanzaId ||
+        null
+    );
+}
+
+// ==========================================
+// ACTION MAPPING
+// ==========================================
+
 const actionMap = {
-  // Activation
-  "on": "on",
-  "oui": "on",
-  "yes": "on",
+    on: 'on',
+    oui: 'on',
+    yes: 'on',
 
-  // Désactivation
-  "off": "off",
-  "non": "off",
-  "no": "off",
+    off: 'off',
+    non: 'off',
+    no: 'off',
 
-  // Modes & Actions
-  "delete": "delete",
-  "supprimer": "delete",
+    delete: 'delete',
+    supprimer: 'delete',
 
-  "warn": "warn",
-  "avertir": "warn",
+    warn: 'warn',
+    avertir: 'warn',
 
-  "kick": "kick",
-  "expulser": "kick",
+    kick: 'kick',
+    expulser: 'kick',
 
-  "status": "status",
-  "statut": "status"
+    status: 'status',
+    statut: 'status'
 };
 
-// Le champ "id" est lu par case.js (interactiveResponseMessage -> paramsJson.id)
-// puis traité comme un texte tapé : préfixe + commande.
-// Un seul bouton "single_select" : WhatsApp affiche les boutons en liste verticale
-// (impossible de forcer l'horizontal), donc on garde UN bouton qui ouvre la liste.
-function buildButtons(ownerId, prefix) {
-  return [{
-    name: "single_select",
-    buttonParamsJson: JSON.stringify({
-      title: "🔗 Options",
-      sections: [{
-        title: "Anti-link",
-        rows: [
-          { id: `${prefix}antilink on`, title: "🟢 ON", description: getString(ownerId, "antiLinkDefaultWarn") },
-          { id: `${prefix}antilink delete`, title: "🗑️ DELETE", description: getString(ownerId, "cmd_delete_desc") },
-          { id: `${prefix}antilink warn`, title: "⚠️ WARN", description: getString(ownerId, "cmd_warn_desc") },
-          { id: `${prefix}antilink kick`, title: "🚪 KICK", description: getString(ownerId, "cmd_kick_desc") },
-          { id: `${prefix}antilink off`, title: "🔴 OFF", description: getString(ownerId, "cmd_off_desc") },
-          { id: `${prefix}antilink status`, title: "📊 STATUS", description: getString(ownerId, "cmd_status_desc") }
-        ]
-      }]
-    })
-  }];
+// ==========================================
+// STATUS MANAGER
+// ==========================================
+
+function getAntiLinkStatus(ownerId, groupId) {
+    const isEnabled = getSetting(
+        ownerId,
+        'antilink',
+        false,
+        groupId
+    );
+
+    const mode = getSetting(
+        ownerId,
+        'antiLinkMode',
+        'warn',
+        groupId
+    );
+
+    return {
+        isEnabled,
+        mode
+    };
 }
 
-// Contenu de l'état actuel (utilisé par le menu et par "status")
-function buildStatusContent(ownerId, groupId) {
-  const isEnabled = getSetting(ownerId, "antilink", false, groupId);
-  const mode = getSetting(ownerId, "antiLinkMode", "warn", groupId);
-
-  const translatedMode = getString(ownerId, `mode_${mode}`);
-  const statusValue = isEnabled ? getString(ownerId, 'mode_on') : getString(ownerId, 'mode_off');
-
-  return !isEnabled
-    ? getString(ownerId, 'antiLinkDisabledMsg')
-    : `• *${getString(ownerId, 'antiLinkStatusLabel')} :* ${statusValue}\n• *${getString(ownerId, 'antiLinkModeLabel')} :* ${translatedMode}`;
-}
-
-// Menu avec bouton (retombe sur l'ancien menu texte si les boutons échouent)
-async function sendMenu(kaya, mek, from, ownerId, groupId, prefix) {
-  try {
-    return await kaya.sendMessage(from, {
-      text: boxMessage(
-        getString(ownerId, 'antiLinkMenuTitle'),
-        buildStatusContent(ownerId, groupId),
-        '🔗'
-      ),
-      footer: "Kaya-MD",
-      interactiveButtons: buildButtons(ownerId, prefix)
-    }, { quoted: mek });
-
-  } catch (e) {
-    console.error("❌ antilink buttons error:", e?.message || e);
-
-    const menuContent =
-      `• \`${prefix}antilink on / oui\` *(${getString(ownerId, 'antiLinkDefaultWarn')})*\n` +
-      `• \`${prefix}antilink delete / supprimer\` *(${getString(ownerId, 'cmd_delete_desc')})*\n` +
-      `• \`${prefix}antilink warn / avertir\` *(${getString(ownerId, 'cmd_warn_desc')})*\n` +
-      `• \`${prefix}antilink kick / expulser\` *(${getString(ownerId, 'cmd_kick_desc')})*\n` +
-      `• \`${prefix}antilink off / non\` *(${getString(ownerId, 'cmd_off_desc')})*\n` +
-      `• \`${prefix}antilink status / statut\` *(${getString(ownerId, 'cmd_status_desc')})*`;
-
-    return await kaya.sendMessage(from, {
-      text: boxMessage(getString(ownerId, 'antiLinkMenuTitle'), menuContent, '🔗')
-    }, { quoted: mek });
-  }
-}
+// ==========================================
+// COMMAND
+// ==========================================
 
 export default {
-  name: "antilink",
-  description: "Anti-link system",
-  category: "Group",
-  group: true,
-  admin: true,
-  botAdmin: true,
+    name: 'antilink',
+    description: 'Protects groups against unwanted links.',
+    category: 'Group',
+    group: true,
+    admin: true,
+    botAdmin: true,
 
-  async execute(kaya, mek, from, args, prefix) {
-    try {
-      const rawAction = args[0]?.toLowerCase();
-      const groupId = from.split('@')[0];
-      const ownerId = kaya.user?.id ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
+    async execute(kaya, mek, from, args, prefix) {
+        try {
+            const groupId = from.split('@')[0];
 
-      const action = actionMap[rawAction];
+            const ownerId = kaya.user?.id
+                ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '')
+                : '';
 
-      // Sans argument (ou argument inconnu) : état + bouton d'options
-      if (!action) {
-        return await sendMenu(kaya, mek, from, ownerId, groupId, prefix);
-      }
+            const { isEnabled, mode } = getAntiLinkStatus(
+                ownerId,
+                groupId
+            );
 
-      if (action === "status") {
-        return await sendMenu(kaya, mek, from, ownerId, groupId, prefix);
-      }
+            // ======================================
+            // SHOW SETTINGS
+            // ======================================
 
-      if (action === "off") {
-        setSetting(ownerId, "antilink", false, groupId);
-        return await kaya.sendMessage(from, {
-          text: boxMessage('anti-link', getString(ownerId, 'antiLinkOffMsg'), '❌')
-        }, { quoted: mek });
-      }
+            if (!args[0]) {
+                const content =
+                    `• *STATUS :* ${isEnabled ? '🟢 Enabled' : '🔴 Disabled'}\n` +
+                    `• *MODE :* ${isEnabled ? mode.toUpperCase() : 'None'}\n\n` +
+                    `*REPLY OPTIONS*\n\n` +
+                    `1 ➠ 🟢 Enable (WARN)\n` +
+                    `2 ➠ 🗑️ DELETE\n` +
+                    `3 ➠ ⚠️ WARN\n` +
+                    `4 ➠ 🚪 KICK\n` +
+                    `5 ➠ 🔴 Disable\n` +
+                    `6 ➠ 📊 Refresh status\n\n` +
+                    `Reply with a number to select an option.`;
 
-      // Si on active ou change de mode
-      const mode = action === "on" ? "warn" : action;
-      setSetting(ownerId, "antilink", true, groupId);
-      setSetting(ownerId, "antiLinkMode", mode, groupId);
+                const caption = boxMessage(
+                    getString(ownerId, 'antiLinkMenuTitle'),
+                    content,
+                    '🔗'
+                );
 
-      const translatedMode = getString(ownerId, `mode_${mode}`);
+                const sent = await kaya.sendMessage(
+                    from,
+                    { text: caption },
+                    { quoted: mek }
+                );
 
-      const successContent = `${getString(ownerId, 'antiLinkEnabledWithMode')}\n*${translatedMode}*`;
-      await kaya.sendMessage(from, {
-        text: successBox(successContent)
-      }, { quoted: mek });
+                if (sent?.key?.id) {
+                    prune();
 
-    } catch (err) {
-      console.error("❌ Erreur dans la commande antilink:", err);
-      const ownerId = kaya.user?.id ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
-      await kaya.sendMessage(from, { text: errorBox(getString(ownerId, 'antiLinkError')) }, { quoted: mek }).catch(() => {});
-    }
-  },
+                    pending.set(sent.key.id, {
+                        from,
+                        expires: Date.now() + TTL
+                    });
+                }
 
-  async detect(kaya, mek, from, body) {
-    try {
-      const groupId = from.split('@')[0];
-      const ownerId = kaya.user?.id ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
+                return sent;
+            }
 
-      const isEnabled = getSetting(ownerId, "antilink", false, groupId);
-      if (!isEnabled || mek.key?.fromMe) return;
+            // ======================================
+            // DIRECT COMMAND
+            // ======================================
 
-      const mode = getSetting(ownerId, "antiLinkMode", "warn", groupId);
+            const rawAction = args[0].toLowerCase();
+            const action = actionMap[rawAction];
 
-      const linkRegex = /(https?:\/\/|www\.|chat\.whatsapp\.com|wa\.me)/i;
-      if (!linkRegex.test(body)) return;
+            if (!action) {
+                return await kaya.sendMessage(from, {
+                    text: usageBox(
+                        prefix,
+                        'antilink',
+                        '<on/off/delete/warn/kick/status>'
+                    )
+                }, { quoted: mek });
+            }
 
-      const metadata = await kaya.groupMetadata(from).catch(() => null);
-      const participant = metadata?.participants.find(p => p.id === mek.sender);
-      if (participant?.admin || participant?.isSuperAdmin) return;
+            // ======================================
+            // STATUS
+            // ======================================
 
-      // 1. Suppression du lien (Avec délai pour ne pas paraître robotique)
-      await delay(500);
-      await kaya.sendMessage(from, { delete: mek.key }).catch(() => {});
+            if (action === 'status') {
+                const content =
+                    `• *STATUS :* ${isEnabled ? '🟢 Enabled' : '🔴 Disabled'}\n` +
+                    `• *MODE :* ${isEnabled ? mode.toUpperCase() : 'None'}`;
 
-      // 2. Gestion des modes avec délais de sécurité
-      if (mode === "kick") {
-        await delay(1000); // Pause humaine avant de kicker
-        await kaya.groupParticipantsUpdate(from, [mek.sender], "remove");
-      }
-      else if (mode === "warn") {
-        const currentWarns = getSetting(ownerId, `warn_${mek.sender}`, 0, groupId);
-        const newWarns = currentWarns + 1;
-        setSetting(ownerId, `warn_${mek.sender}`, newWarns, groupId);
+                return await kaya.sendMessage(from, {
+                    text: boxMessage(
+                        'ANTILINK STATUS',
+                        content,
+                        '📊'
+                    )
+                }, { quoted: mek });
+            }
 
-        if (newWarns >= 4) {
-          await delay(1000);
-          await kaya.groupParticipantsUpdate(from, [mek.sender], "remove");
-          await kaya.sendMessage(from, {
-            text: `🚫 @${mek.sender.split("@")[0]} *${getString(ownerId, 'antiLinkWarnKickMsg')}*`,
-            mentions: [mek.sender]
-          });
-          setSetting(ownerId, `warn_${mek.sender}`, 0, groupId);
-        } else {
-          await kaya.sendMessage(from, {
-            text: `⚠️ *${getString(ownerId, 'antiLinkAlertTitle')}*\n• *${getString(ownerId, 'antiLinkUserLabel')} :* @${mek.sender.split("@")[0]}\n• *${getString(ownerId, 'antiLinkWarnLabel')} :* ${newWarns}/4`,
-            mentions: [mek.sender]
-          });
+            // ======================================
+            // DISABLE
+            // ======================================
+
+            if (action === 'off') {
+                setSetting(ownerId, 'antilink', false, groupId);
+
+                return await kaya.sendMessage(from, {
+                    text: boxMessage(
+                        'ANTI-LINK',
+                        getString(ownerId, 'antiLinkOffMsg'),
+                        '❌'
+                    )
+                }, { quoted: mek });
+            }
+
+            // ======================================
+            // ENABLE / CHANGE MODE
+            // ======================================
+
+            const newMode = action === 'on' ? 'warn' : action;
+
+            setSetting(ownerId, 'antilink', true, groupId);
+            setSetting(ownerId, 'antiLinkMode', newMode, groupId);
+
+            const translatedMode = getString(
+                ownerId,
+                `mode_${newMode}`
+            );
+
+            const successContent =
+                `${getString(ownerId, 'antiLinkEnabledWithMode')}\n` +
+                `*${translatedMode}*`;
+
+            return await kaya.sendMessage(from, {
+                text: successBox(successContent)
+            }, { quoted: mek });
+
+        } catch (err) {
+            console.error('❌ antilink.js error:', err);
+
+            const ownerId = kaya.user?.id
+                ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '')
+                : '';
+
+            return await kaya.sendMessage(from, {
+                text: errorBox(
+                    getString(ownerId, 'antiLinkError')
+                )
+            }, { quoted: mek }).catch(() => {});
         }
-      }
-    } catch (err) {
-      console.error("❌ AntiLink detect error:", err);
+    },
+
+    // ==========================================
+    // UNIVERSAL REPLY HANDLER
+    // ==========================================
+
+    async handleReply(kaya, mek, from, body, ownerId) {
+        try {
+            const text = (body || '').trim();
+
+            if (!['1', '2', '3', '4', '5', '6'].includes(text)) {
+                return false;
+            }
+
+            prune();
+
+            const stanzaId = getStanzaId(mek);
+
+            if (!stanzaId) {
+                return false;
+            }
+
+            const entry = pending.get(stanzaId);
+
+            if (!entry) {
+                return false;
+            }
+
+            if (entry.expires < Date.now()) {
+                pending.delete(stanzaId);
+                return false;
+            }
+
+            if (entry.from !== from) {
+                return false;
+            }
+
+            // ======================================
+            // ADMIN / OWNER CHECK
+            // ======================================
+
+            const sender = mek.sender;
+
+            const status = await checkAdminOrOwner(
+                kaya,
+                from,
+                sender
+            );
+
+            const metadata = await kaya.groupMetadata(from).catch(() => null);
+
+            const participant = metadata?.participants?.find(
+                p => p.id === sender
+            );
+
+            const sudoList = getSetting(ownerId, 'sudo_list', []);
+
+            const isSudo =
+                Array.isArray(sudoList) &&
+                sudoList.includes(sender);
+
+            const isAuthorized =
+                status?.isBotOwner ||
+                participant?.admin ||
+                participant?.isSuperAdmin ||
+                isSudo;
+
+            if (!isAuthorized) {
+                return true;
+            }
+
+            // ======================================
+            // APPLY SELECTED OPTION
+            // ======================================
+
+            const groupId = from.split('@')[0];
+
+            const { isEnabled, mode } = getAntiLinkStatus(
+                ownerId,
+                groupId
+            );
+
+            // Menu remains reusable for 10 minutes.
+
+            // Enable WARN mode.
+            if (text === '1' || text === '3') {
+                const newMode = 'warn';
+
+                if (isEnabled && mode === newMode) {
+                    await kaya.sendMessage(from, {
+                        text: boxMessage(
+                            'ANTILINK',
+                            'AntiLink is already enabled in WARN mode.',
+                            'ℹ️'
+                        )
+                    }, { quoted: mek });
+
+                    return true;
+                }
+
+                setSetting(ownerId, 'antilink', true, groupId);
+                setSetting(ownerId, 'antiLinkMode', newMode, groupId);
+
+                await kaya.sendMessage(from, {
+                    text: successBox(
+                        `${getString(ownerId, 'antiLinkEnabledWithMode')}\n` +
+                        `*${getString(ownerId, 'mode_warn')}*`
+                    )
+                }, { quoted: mek });
+
+                return true;
+            }
+
+            // Enable DELETE mode.
+            if (text === '2') {
+                if (isEnabled && mode === 'delete') {
+                    await kaya.sendMessage(from, {
+                        text: boxMessage(
+                            'ANTILINK',
+                            'AntiLink is already enabled in DELETE mode.',
+                            'ℹ️'
+                        )
+                    }, { quoted: mek });
+
+                    return true;
+                }
+
+                setSetting(ownerId, 'antilink', true, groupId);
+                setSetting(ownerId, 'antiLinkMode', 'delete', groupId);
+
+                await kaya.sendMessage(from, {
+                    text: successBox(
+                        `${getString(ownerId, 'antiLinkEnabledWithMode')}\n` +
+                        `*${getString(ownerId, 'mode_delete')}*`
+                    )
+                }, { quoted: mek });
+
+                return true;
+            }
+
+            // Enable KICK mode.
+            if (text === '4') {
+                if (isEnabled && mode === 'kick') {
+                    await kaya.sendMessage(from, {
+                        text: boxMessage(
+                            'ANTILINK',
+                            'AntiLink is already enabled in KICK mode.',
+                            'ℹ️'
+                        )
+                    }, { quoted: mek });
+
+                    return true;
+                }
+
+                setSetting(ownerId, 'antilink', true, groupId);
+                setSetting(ownerId, 'antiLinkMode', 'kick', groupId);
+
+                await kaya.sendMessage(from, {
+                    text: successBox(
+                        `${getString(ownerId, 'antiLinkEnabledWithMode')}\n` +
+                        `*${getString(ownerId, 'mode_kick')}*`
+                    )
+                }, { quoted: mek });
+
+                return true;
+            }
+
+            // Disable AntiLink.
+            if (text === '5') {
+                if (!isEnabled) {
+                    await kaya.sendMessage(from, {
+                        text: boxMessage(
+                            'ANTILINK',
+                            'AntiLink is already disabled.',
+                            'ℹ️'
+                        )
+                    }, { quoted: mek });
+
+                    return true;
+                }
+
+                setSetting(ownerId, 'antilink', false, groupId);
+
+                await kaya.sendMessage(from, {
+                    text: boxMessage(
+                        'ANTI-LINK',
+                        getString(ownerId, 'antiLinkOffMsg'),
+                        '❌'
+                    )
+                }, { quoted: mek });
+
+                return true;
+            }
+
+            // Refresh status.
+            if (text === '6') {
+                const {
+                    isEnabled: enabled,
+                    mode: currentMode
+                } = getAntiLinkStatus(ownerId, groupId);
+
+                const content =
+                    `• *STATUS :* ${enabled ? '🟢 Enabled' : '🔴 Disabled'}\n` +
+                    `• *MODE :* ${enabled ? currentMode.toUpperCase() : 'None'}`;
+
+                await kaya.sendMessage(from, {
+                    text: boxMessage(
+                        'ANTILINK STATUS',
+                        content,
+                        '📊'
+                    )
+                }, { quoted: mek });
+
+                return true;
+            }
+
+            return false;
+
+        } catch (error) {
+            console.error('❌ antilink reply error:', error);
+            return false;
+        }
+    },
+
+    // ==========================================
+    // ANTILINK DETECTION
+    // ==========================================
+
+    async detect(kaya, mek, from, body) {
+        try {
+            const groupId = from.split('@')[0];
+
+            const ownerId = kaya.user?.id
+                ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '')
+                : '';
+
+            const isEnabled = getSetting(
+                ownerId,
+                'antilink',
+                false,
+                groupId
+            );
+
+            if (!isEnabled || mek.key?.fromMe) return;
+
+            const mode = getSetting(
+                ownerId,
+                'antiLinkMode',
+                'warn',
+                groupId
+            );
+
+            // Detect common website and WhatsApp invitation links.
+            const linkRegex = /(https?:\/\/|www\.|chat\.whatsapp\.com|wa\.me)/i;
+
+            if (!linkRegex.test(body || '')) return;
+
+            const metadata = await kaya.groupMetadata(from).catch(() => null);
+
+            const sender = mek.sender || mek.key?.participant;
+
+            const participant = metadata?.participants?.find(
+                p => p.id === sender ||
+                     p.phoneNumber === sender ||
+                     p.lid === sender
+            );
+
+            // Group admins are exempt from AntiLink actions.
+            if (participant?.admin || participant?.isSuperAdmin) return;
+
+            // ======================================
+            // DELETE LINK
+            // ======================================
+
+            await delay(500);
+
+            await kaya.sendMessage(from, {
+                delete: mek.key
+            }).catch(() => {});
+
+            // ======================================
+            // KICK MODE
+            // ======================================
+
+            if (mode === 'kick') {
+                await delay(1000);
+
+                await kaya.groupParticipantsUpdate(
+                    from,
+                    [sender],
+                    'remove'
+                );
+
+            // ======================================
+            // WARN MODE
+            // ======================================
+
+            } else if (mode === 'warn') {
+                const currentWarns = getSetting(
+                    ownerId,
+                    `warn_${sender}`,
+                    0,
+                    groupId
+                );
+
+                const newWarns = Number(currentWarns) + 1;
+
+                setSetting(
+                    ownerId,
+                    `warn_${sender}`,
+                    newWarns,
+                    groupId
+                );
+
+                // Remove the user after four warnings.
+                if (newWarns >= 4) {
+                    await delay(1000);
+
+                    await kaya.groupParticipantsUpdate(
+                        from,
+                        [sender],
+                        'remove'
+                    );
+
+                    await kaya.sendMessage(from, {
+                        text: `🚫 @${sender.split('@')[0]} *${getString(ownerId, 'antiLinkWarnKickMsg')}*`,
+                        mentions: [sender]
+                    });
+
+                    setSetting(
+                        ownerId,
+                        `warn_${sender}`,
+                        0,
+                        groupId
+                    );
+
+                } else {
+                    await kaya.sendMessage(from, {
+                        text:
+                            `⚠️ *${getString(ownerId, 'antiLinkAlertTitle')}*\n` +
+                            `• *${getString(ownerId, 'antiLinkUserLabel')} :* @${sender.split('@')[0]}\n` +
+                            `• *${getString(ownerId, 'antiLinkWarnLabel')} :* ${newWarns}/4`,
+                        mentions: [sender]
+                    });
+                }
+            }
+
+        } catch (err) {
+            console.error('❌ AntiLink detection error:', err);
+        }
     }
-  }
 };

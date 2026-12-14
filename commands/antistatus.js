@@ -1,13 +1,50 @@
 
 // ==========================================
 // KAYA-MD — ANTISTATUS
-// Interactive Buttons + Delete / Kick
+// REPLY SYSTEM + DELETE / KICK
 // ==========================================
 
 import { getSetting, setSetting } from '../setting.js';
 import { boxMessage, errorBox, successBox } from '../setting/theme.js';
 
 const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+// ==========================================
+// REPLY MANAGER
+// ==========================================
+
+const pending = new Map();
+const REPLY_TTL = 10 * 60 * 1000;
+
+function prune() {
+    const now = Date.now();
+
+    for (const [id, data] of pending.entries()) {
+        if (now - data.timestamp > REPLY_TTL) {
+            pending.delete(id);
+        }
+    }
+}
+
+function getStanzaId(mek) {
+    const msg = mek.message || {};
+
+    return (
+        msg.extendedTextMessage?.contextInfo?.stanzaId ||
+        msg.imageMessage?.contextInfo?.stanzaId ||
+        msg.videoMessage?.contextInfo?.stanzaId ||
+        msg.documentMessage?.contextInfo?.stanzaId ||
+        msg.stickerMessage?.contextInfo?.stanzaId ||
+        msg.ephemeralMessage?.message?.extendedTextMessage?.contextInfo?.stanzaId ||
+        msg.viewOnceMessage?.message?.extendedTextMessage?.contextInfo?.stanzaId ||
+        msg.viewOnceMessageV2?.message?.extendedTextMessage?.contextInfo?.stanzaId ||
+        null
+    );
+}
+
+// ==========================================
+// OWNER
+// ==========================================
 
 const getOwnerId = (kaya) =>
     kaya.user?.id
@@ -43,53 +80,6 @@ function isGroupStatusMention(mek) {
 }
 
 // ==========================================
-// BUTTONS
-// ==========================================
-
-function buildButtons(prefix) {
-    const c = `${prefix}antistatus`;
-
-    return [{
-        name: 'single_select',
-        buttonParamsJson: JSON.stringify({
-            title: '🛡️ AntiStatus Options',
-            sections: [
-                {
-                    title: 'Protection Mode',
-                    rows: [
-                        {
-                            id: `${c} on`,
-                            title: '🟢 ON',
-                            description: 'Delete group status mentions'
-                        },
-                        {
-                            id: `${c} kick`,
-                            title: '🚪 KICK',
-                            description: 'Delete + remove sender'
-                        },
-                        {
-                            id: `${c} off`,
-                            title: '🔴 OFF',
-                            description: 'Disable protection'
-                        }
-                    ]
-                },
-                {
-                    title: 'Information',
-                    rows: [
-                        {
-                            id: `${c} status`,
-                            title: '📊 STATUS',
-                            description: 'View protection status'
-                        }
-                    ]
-                }
-            ]
-        })
-    }];
-}
-
-// ==========================================
 // STATUS
 // ==========================================
 
@@ -114,33 +104,34 @@ function buildStatus(ownerId, groupId) {
 }
 
 // ==========================================
-// MENU
+// REPLY MENU
 // ==========================================
 
-async function sendMenu(kaya, mek, from, ownerId, groupId, prefix) {
+async function sendMenu(kaya, mek, from, ownerId, groupId) {
     try {
-        return await kaya.sendMessage(from, {
+        const sent = await kaya.sendMessage(from, {
             text: boxMessage(
-                'KAYA ANTI STATUS',
-                buildStatus(ownerId, groupId),
+                'KAYA BOT ANTI STATUS',
+                `${buildStatus(ownerId, groupId)}\n\n` +
+                `*Reply with a number:*\n\n` +
+                `1. ON — Delete mentions\n` +
+                `2. KICK — Delete + Remove\n` +
+                `3. OFF — Disable protection\n` +
+                `4. STATUS — View status`,
                 '🛡️'
-            ),
-            footer: 'Kaya-MD',
-            interactiveButtons: buildButtons(prefix)
+            )
         }, { quoted: mek });
+
+        pending.set(sent.key.id, {
+            ownerId,
+            groupId,
+            timestamp: Date.now()
+        });
+
+        return sent;
 
     } catch (err) {
-        console.error('Antistatus buttons error:', err?.message || err);
-
-        const menu =
-            `• ${prefix}antistatus on\n` +
-            `• ${prefix}antistatus kick\n` +
-            `• ${prefix}antistatus off\n` +
-            `• ${prefix}antistatus status`;
-
-        return await kaya.sendMessage(from, {
-            text: boxMessage('KAYA ANTI STATUS', menu, '🛡️')
-        }, { quoted: mek });
+        console.error('Antistatus menu error:', err?.message || err);
     }
 }
 
@@ -225,8 +216,7 @@ export default {
                 mek,
                 from,
                 ownerId,
-                groupId,
-                prefix
+                groupId
             );
 
         } catch (err) {
@@ -235,6 +225,81 @@ export default {
             await kaya.sendMessage(from, {
                 text: errorBox('Antistatus error.')
             }, { quoted: mek }).catch(() => {});
+        }
+    },
+
+    // ==========================================
+    // HANDLE REPLY
+    // ==========================================
+
+    async handleReply(kaya, mek, from, body) {
+        try {
+            prune();
+
+            const stanzaId = getStanzaId(mek);
+
+            if (!stanzaId) return;
+
+            const data = pending.get(stanzaId);
+
+            if (!data) return;
+
+            const choice = body?.trim();
+
+            const actions = {
+                '1': 'delete',
+                '2': 'kick',
+                '3': 'off',
+                '4': 'status'
+            };
+
+            const action = actions[choice];
+
+            if (!action) return;
+
+            const ownerId = data.ownerId;
+            const groupId = data.groupId;
+
+            // STATUS
+            if (action === 'status') {
+                return await kaya.sendMessage(from, {
+                    text: boxMessage(
+                        'ANTI STATUS STATUS',
+                        buildStatus(ownerId, groupId),
+                        '📊'
+                    )
+                }, { quoted: mek });
+            }
+
+            // OFF
+            if (action === 'off') {
+                setSetting(ownerId, 'antistatus', false, groupId);
+
+                return await kaya.sendMessage(from, {
+                    text: boxMessage(
+                        'KAYA ANTI STATUS',
+                        'Protection disabled.',
+                        '❌'
+                    )
+                }, { quoted: mek });
+            }
+
+            // ON / KICK
+            if (action === 'delete' || action === 'kick') {
+                const mode = action === 'kick' ? 'kick' : 'delete';
+
+                setSetting(ownerId, 'antistatus', true, groupId);
+                setSetting(ownerId, 'antistatusMode', mode, groupId);
+
+                return await kaya.sendMessage(from, {
+                    text: successBox(
+                        `Anti status mention enabled.\n\n• Mode: *${mode === 'kick' ? 'Delete + Remove' : 'Delete'}*`
+                    )
+                }, { quoted: mek });
+            }
+
+        } catch (err) {
+            console.error('Antistatus reply error:', err?.message || err);
         }
     },
 
@@ -259,7 +324,7 @@ export default {
 
             if (!sender) return;
 
-            // Check administrators and bot owner
+            // Check administrators
             const metadata = await kaya.groupMetadata(from).catch(() => null);
 
             const participant = metadata?.participants.find(

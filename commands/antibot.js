@@ -1,172 +1,509 @@
-// antibot.js
-import { getSetting, setSetting } from "../setting.js";
-import { boxMessage, errorBox, successBox } from "../setting/theme.js";
-import { getString } from "../setting/language.js";
 
-// Fonction de délai pour éviter le comportement robotique
+// ==========================================
+// commands/antibot.js
+// ANTIBOT - REPLY SYSTEM
+// ==========================================
+
+import { getSetting, setSetting } from '../setting.js';
+import { boxMessage, errorBox, successBox, usageBox } from '../setting/theme.js';
+import { getString } from '../setting/language.js';
+
+// ==========================================
+// DELAY FUNCTION
+// ==========================================
+
 const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-// Le champ "id" est lu par case.js (interactiveResponseMessage -> paramsJson.id)
-// puis traité comme un texte tapé : préfixe + commande.
-// Un seul bouton "single_select" qui ouvre la liste des options.
-function buildButtons(ownerId, prefix) {
-  return [{
-    name: "single_select",
-    buttonParamsJson: JSON.stringify({
-      title: "🛡️ Options",
-      sections: [{
-        title: "Anti-bot",
-        rows: [
-          { id: `${prefix}antibot on`, title: "🟢 ON", description: getString(ownerId, "antiBotDefaultWarn") },
-          { id: `${prefix}antibot delete`, title: "🗑️ DELETE", description: getString(ownerId, "cmd_delete_desc") },
-          { id: `${prefix}antibot warn`, title: "⚠️ WARN", description: getString(ownerId, "cmd_warn_desc") },
-          { id: `${prefix}antibot kick`, title: "🚪 KICK", description: getString(ownerId, "cmd_kick_desc") },
-          { id: `${prefix}antibot off`, title: "🔴 OFF", description: getString(ownerId, "cmd_off_desc") },
-          { id: `${prefix}antibot status`, title: "📊 STATUS", description: getString(ownerId, "cmd_status_desc") }
-        ]
-      }]
-    })
-  }];
+// ==========================================
+// REPLY MANAGER
+// ==========================================
+
+const pending = new Map();
+const TTL = 10 * 60 * 1000;
+
+// Remove expired reply sessions.
+function prune() {
+    const now = Date.now();
+
+    for (const [key, value] of pending) {
+        if (value.expires < now) {
+            pending.delete(key);
+        }
+    }
 }
 
-// Contenu de l'état actuel (utilisé par le menu et par "status")
-function buildStatusContent(ownerId, groupId) {
-  const isEnabled = getSetting(ownerId, "antibot", false, groupId);
-  const mode = getSetting(ownerId, "antibotMode", "warn", groupId);
-
-  const translatedMode = getString(ownerId, `mode_${mode}`);
-  const statusValue = isEnabled ? getString(ownerId, 'mode_on') : getString(ownerId, 'mode_off');
-
-  return !isEnabled
-    ? getString(ownerId, 'antiBotDisabledMsg')
-    : `• *${getString(ownerId, 'antiBotStatusLabel')} :* ${statusValue}\n• *${getString(ownerId, 'antiBotModeLabel')} :* ${translatedMode}`;
+// Get the ID of the quoted menu message.
+function getStanzaId(mek) {
+    return (
+        mek?.msg?.contextInfo?.stanzaId ||
+        mek?.message?.extendedTextMessage?.contextInfo?.stanzaId ||
+        mek?.message?.imageMessage?.contextInfo?.stanzaId ||
+        mek?.message?.videoMessage?.contextInfo?.stanzaId ||
+        mek?.message?.interactiveResponseMessage?.contextInfo?.stanzaId ||
+        mek?.message?.templateButtonReplyMessage?.contextInfo?.stanzaId ||
+        mek?.message?.buttonsResponseMessage?.contextInfo?.stanzaId ||
+        null
+    );
 }
 
-// Menu avec bouton (retombe sur l'ancien menu texte si les boutons échouent)
-async function sendMenu(kaya, mek, from, ownerId, groupId, prefix) {
-  try {
-    return await kaya.sendMessage(from, {
-      text: boxMessage(
-        getString(ownerId, 'antiBotMenuTitle'),
-        buildStatusContent(ownerId, groupId),
-        '🛡️'
-      ),
-      footer: "Kaya-MD",
-      interactiveButtons: buildButtons(ownerId, prefix)
-    }, { quoted: mek });
+// ==========================================
+// STATUS MANAGER
+// ==========================================
 
-  } catch (e) {
-    console.error("❌ antibot buttons error:", e?.message || e);
+function getAntiBotStatus(ownerId, groupId) {
+    const isEnabled = getSetting(ownerId, 'antibot', false, groupId);
+    const mode = getSetting(ownerId, 'antibotMode', 'warn', groupId);
 
-    const menuContent =
-      `• \`${prefix}antibot on\` *(${getString(ownerId, 'antiBotDefaultWarn')})*\n` +
-      `• \`${prefix}antibot delete\` *(${getString(ownerId, 'cmd_delete_desc')})*\n` +
-      `• \`${prefix}antibot warn\` *(${getString(ownerId, 'cmd_warn_desc')})*\n` +
-      `• \`${prefix}antibot kick\` *(${getString(ownerId, 'cmd_kick_desc')})*\n` +
-      `• \`${prefix}antibot off\` *(${getString(ownerId, 'cmd_off_desc')})*\n` +
-      `• \`${prefix}antibot status\` *(${getString(ownerId, 'cmd_status_desc')})*`;
-
-    return await kaya.sendMessage(from, {
-      text: boxMessage(getString(ownerId, 'antiBotMenuTitle'), menuContent, '🛡️')
-    }, { quoted: mek });
-  }
+    return {
+        isEnabled,
+        mode
+    };
 }
+
+// ==========================================
+// COMMAND
+// ==========================================
 
 export default {
-  name: "antibot",
-  description: "Protects group against automated spam bots.",
-  category: "Group",
-  admin: true,
-  botAdmin: true,
-  group: true,
+    name: 'antibot',
+    description: 'Protects groups against automated spam bots.',
+    category: 'Group',
+    admin: true,
+    botAdmin: true,
+    group: true,
 
-  async execute(kaya, mek, from, args, prefix) {
-    try {
-      const action = args[0]?.toLowerCase();
-      const groupId = from.split('@')[0];
-      const ownerId = kaya.user?.id ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
+    async execute(kaya, mek, from, args, prefix) {
+        try {
+            const groupId = from.split('@')[0];
 
-      // Sans argument (ou argument inconnu) ou "status" : état + bouton d'options
-      if (!["on", "off", "delete", "warn", "kick"].includes(action)) {
-        return await sendMenu(kaya, mek, from, ownerId, groupId, prefix);
-      }
+            const ownerId = kaya.user?.id
+                ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '')
+                : '';
 
-      if (action === "off") {
-        setSetting(ownerId, "antibot", false, groupId);
-        return await kaya.sendMessage(from, { text: boxMessage('anti-bot', getString(ownerId, 'antiBotOffMsg'), '❌') }, { quoted: mek });
-      }
+            const { isEnabled, mode } = getAntiBotStatus(
+                ownerId,
+                groupId
+            );
 
-      const mode = action === "on" ? "warn" : action;
-      setSetting(ownerId, "antibot", true, groupId);
-      setSetting(ownerId, "antibotMode", mode, groupId);
+            // ======================================
+            // SHOW SETTINGS
+            // ======================================
 
-      const translatedMode = getString(ownerId, `mode_${mode}`);
+            if (!args[0]) {
+                const content =
+                    `• *STATUS :* ${isEnabled ? '🟢 Enabled' : '🔴 Disabled'}\n` +
+                    `• *MODE :* ${isEnabled ? mode.toUpperCase() : 'None'}\n\n` +
+                    `*REPLY OPTIONS*\n\n` +
+                    `1 ➠ 🟢 Enable (WARN)\n` +
+                    `2 ➠ 🗑️ DELETE\n` +
+                    `3 ➠ ⚠️ WARN\n` +
+                    `4 ➠ 🚪 KICK\n` +
+                    `5 ➠ 🔴 Disable\n` +
+                    `6 ➠ 📊 Refresh status\n\n` +
+                    `Reply with a number to select an option.`;
 
-      const successContent = `${getString(ownerId, 'antiBotEnabledWithMode')}\n*${translatedMode}*`;
-      await kaya.sendMessage(from, { text: successBox(successContent) }, { quoted: mek });
+                const caption = boxMessage(
+                    'ANTIBOT SETTINGS',
+                    content,
+                    '🛡️'
+                );
 
-    } catch (err) {
-      console.error("❌ Erreur dans la commande antibot:", err);
-      const ownerId = kaya.user?.id ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
-      await kaya.sendMessage(from, { text: errorBox(getString(ownerId, 'antiBotError')) }, { quoted: mek }).catch(() => {});
-    }
-  },
+                const sent = await kaya.sendMessage(
+                    from,
+                    { text: caption },
+                    { quoted: mek }
+                );
 
-  async detect(kaya, mek, from) {
-    try {
-      const groupId = from.split('@')[0];
-      const ownerId = kaya.user?.id ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
+                if (sent?.key?.id) {
+                    prune();
 
-      const isEnabled = getSetting(ownerId, "antibot", false, groupId);
-      const mode = getSetting(ownerId, "antibotMode", "warn", groupId);
+                    pending.set(sent.key.id, {
+                        from,
+                        expires: Date.now() + TTL
+                    });
+                }
 
-      const sender = mek.sender;
+                return sent;
+            }
 
-      if (mek.key.fromMe || !sender || !isEnabled) return;
+            // ======================================
+            // DIRECT COMMAND
+            // ======================================
 
-      const isBotId = /^3EB0|^4EB0|^5EB0|^6EB0|^7EB0/.test(mek.key.id || "");
-      const isProtocol = mek.message?.protocolMessage || mek.message?.reactionMessage;
+            const action = args[0].toLowerCase();
 
-      if (isBotId || isProtocol) {
-        // 1. Suppression systématique avec un court délai
-        await delay(500);
-        await kaya.sendMessage(from, { delete: mek.key }).catch(() => {});
+            if (!['on', 'off', 'delete', 'warn', 'kick', 'status'].includes(action)) {
+                return await kaya.sendMessage(from, {
+                    text: usageBox(prefix, 'antibot', '<on/off/delete/warn/kick/status>')
+                }, { quoted: mek });
+            }
 
-        const metadata = await kaya.groupMetadata(from).catch(() => null);
-        const participant = metadata?.participants.find(p => p.id === sender);
-        if (participant?.admin || participant?.isSuperAdmin) return;
+            if (action === 'status') {
+                const content =
+                    `• *STATUS :* ${isEnabled ? '🟢 Enabled' : '🔴 Disabled'}\n` +
+                    `• *MODE :* ${isEnabled ? mode.toUpperCase() : 'None'}`;
 
-        // 2. Gestion des modes avec délais de sécurité
-        if (mode === "kick") {
-          await delay(1200);
-          await kaya.groupParticipantsUpdate(from, [sender], "remove").catch(() => {});
-          await kaya.sendMessage(from, {
-            text: `🚫 @${sender.split('@')[0]} *${getString(ownerId, 'antiBotKickedMsg')}*`,
-            mentions: [sender]
-          });
-        } else if (mode === "warn") {
-          const currentWarns = getSetting(ownerId, `warn_bot_${sender}`, 0, groupId);
-          const newWarns = currentWarns + 1;
-          setSetting(ownerId, `warn_bot_${sender}`, newWarns, groupId);
+                return await kaya.sendMessage(from, {
+                    text: boxMessage('ANTIBOT STATUS', content, '📊')
+                }, { quoted: mek });
+            }
 
-          if (newWarns >= 4) {
-            await delay(1200);
-            await kaya.groupParticipantsUpdate(from, [sender], "remove").catch(() => {});
-            await kaya.sendMessage(from, {
-              text: `🚫 @${sender.split('@')[0]} *${getString(ownerId, 'antiBotWarnKickMsg')}*`,
-              mentions: [sender]
-            });
-            setSetting(ownerId, `warn_bot_${sender}`, 0, groupId);
-          } else {
-            await kaya.sendMessage(from, {
-              text: `⚠️ *${getString(ownerId, 'antiBotAlertTitle')}*\n• *${getString(ownerId, 'antiBotUserLabel')} :* @${sender.split('@')[0]}\n• *${getString(ownerId, 'antiBotWarnLabel')} :* ${newWarns}/4`,
-              mentions: [sender]
-            });
-          }
+            if (action === 'off') {
+                setSetting(ownerId, 'antibot', false, groupId);
+
+                return await kaya.sendMessage(from, {
+                    text: boxMessage(
+                        'ANTIBOT',
+                        getString(ownerId, 'antiBotOffMsg'),
+                        '❌'
+                    )
+                }, { quoted: mek });
+            }
+
+            const newMode = action === 'on' ? 'warn' : action;
+
+            setSetting(ownerId, 'antibot', true, groupId);
+            setSetting(ownerId, 'antibotMode', newMode, groupId);
+
+            const translatedMode = getString(
+                ownerId,
+                `mode_${newMode}`
+            );
+
+            const successContent =
+                `${getString(ownerId, 'antiBotEnabledWithMode')}\n` +
+                `*${translatedMode}*`;
+
+            return await kaya.sendMessage(from, {
+                text: successBox(successContent)
+            }, { quoted: mek });
+
+        } catch (err) {
+            console.error('❌ antibot.js error:', err);
+
+            const ownerId = kaya.user?.id
+                ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '')
+                : '';
+
+            return await kaya.sendMessage(from, {
+                text: errorBox(getString(ownerId, 'antiBotError'))
+            }, { quoted: mek }).catch(() => {});
         }
-      }
-    } catch (err) {
-      console.error("❌ Erreur dans la détection AntiBot:", err);
+    },
+
+    // ==========================================
+    // UNIVERSAL REPLY HANDLER
+    // ==========================================
+
+    async handleReply(kaya, mek, from, body, ownerId) {
+        try {
+            prune();
+
+            const text = (body || '').trim();
+
+            if (!['1', '2', '3', '4', '5', '6'].includes(text)) {
+                return false;
+            }
+
+            const stanzaId = getStanzaId(mek);
+
+            if (!stanzaId) {
+                return false;
+            }
+
+            const entry = pending.get(stanzaId);
+
+            if (!entry) {
+                return false;
+            }
+
+            if (entry.expires < Date.now()) {
+                pending.delete(stanzaId);
+                return false;
+            }
+
+            if (entry.from !== from) {
+                return false;
+            }
+
+            const groupId = from.split('@')[0];
+
+            const { isEnabled, mode } = getAntiBotStatus(
+                ownerId,
+                groupId
+            );
+
+            // Menu remains usable until TTL expires.
+
+            // ENABLE WARN
+            if (text === '1' || text === '3') {
+                const newMode = 'warn';
+
+                if (isEnabled && mode === newMode) {
+                    await kaya.sendMessage(from, {
+                        text: boxMessage(
+                            'ANTIBOT',
+                            'AntiBot is already enabled in WARN mode.',
+                            'ℹ️'
+                        )
+                    }, { quoted: mek });
+
+                    return true;
+                }
+
+                setSetting(ownerId, 'antibot', true, groupId);
+                setSetting(ownerId, 'antibotMode', newMode, groupId);
+
+                await kaya.sendMessage(from, {
+                    text: successBox(
+                        `${getString(ownerId, 'antiBotEnabledWithMode')}\n` +
+                        `*${getString(ownerId, 'mode_warn')}*`
+                    )
+                }, { quoted: mek });
+
+                return true;
+            }
+
+            // ENABLE DELETE
+            if (text === '2') {
+                if (isEnabled && mode === 'delete') {
+                    await kaya.sendMessage(from, {
+                        text: boxMessage(
+                            'ANTIBOT',
+                            'AntiBot is already enabled in DELETE mode.',
+                            'ℹ️'
+                        )
+                    }, { quoted: mek });
+
+                    return true;
+                }
+
+                setSetting(ownerId, 'antibot', true, groupId);
+                setSetting(ownerId, 'antibotMode', 'delete', groupId);
+
+                await kaya.sendMessage(from, {
+                    text: successBox(
+                        `${getString(ownerId, 'antiBotEnabledWithMode')}\n` +
+                        `*${getString(ownerId, 'mode_delete')}*`
+                    )
+                }, { quoted: mek });
+
+                return true;
+            }
+
+            // ENABLE KICK
+            if (text === '4') {
+                if (isEnabled && mode === 'kick') {
+                    await kaya.sendMessage(from, {
+                        text: boxMessage(
+                            'ANTIBOT',
+                            'AntiBot is already enabled in KICK mode.',
+                            'ℹ️'
+                        )
+                    }, { quoted: mek });
+
+                    return true;
+                }
+
+                setSetting(ownerId, 'antibot', true, groupId);
+                setSetting(ownerId, 'antibotMode', 'kick', groupId);
+
+                await kaya.sendMessage(from, {
+                    text: successBox(
+                        `${getString(ownerId, 'antiBotEnabledWithMode')}\n` +
+                        `*${getString(ownerId, 'mode_kick')}*`
+                    )
+                }, { quoted: mek });
+
+                return true;
+            }
+
+            // DISABLE
+            if (text === '5') {
+                if (!isEnabled) {
+                    await kaya.sendMessage(from, {
+                        text: boxMessage(
+                            'ANTIBOT',
+                            'AntiBot is already disabled.',
+                            'ℹ️'
+                        )
+                    }, { quoted: mek });
+
+                    return true;
+                }
+
+                setSetting(ownerId, 'antibot', false, groupId);
+
+                await kaya.sendMessage(from, {
+                    text: boxMessage(
+                        'ANTIBOT',
+                        getString(ownerId, 'antiBotOffMsg'),
+                        '❌'
+                    )
+                }, { quoted: mek });
+
+                return true;
+            }
+
+            // REFRESH STATUS
+            if (text === '6') {
+                const { isEnabled: enabled, mode: currentMode } =
+                    getAntiBotStatus(ownerId, groupId);
+
+                const content =
+                    `• *STATUS :* ${enabled ? '🟢 Enabled' : '🔴 Disabled'}\n` +
+                    `• *MODE :* ${enabled ? currentMode.toUpperCase() : 'None'}`;
+
+                await kaya.sendMessage(from, {
+                    text: boxMessage(
+                        'ANTIBOT STATUS',
+                        content,
+                        '📊'
+                    )
+                }, { quoted: mek });
+
+                return true;
+            }
+
+            return false;
+
+        } catch (error) {
+            console.error('❌ antibot reply error:', error);
+            return false;
+        }
+    },
+
+    // ==========================================
+    // ANTIBOT DETECTION
+    // ==========================================
+
+    async detect(kaya, mek, from) {
+        try {
+            const groupId = from.split('@')[0];
+
+            const ownerId = kaya.user?.id
+                ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '')
+                : '';
+
+            const isEnabled = getSetting(
+                ownerId,
+                'antibot',
+                false,
+                groupId
+            );
+
+            const mode = getSetting(
+                ownerId,
+                'antibotMode',
+                'warn',
+                groupId
+            );
+
+            const sender = mek.sender;
+
+            if (mek.key.fromMe || !sender || !isEnabled) return;
+
+            const isBotId = /^(3EB0|4EB0|5EB0|6EB0|7EB0)/.test(
+                mek.key.id || ''
+            );
+
+            const isProtocol =
+                mek.message?.protocolMessage ||
+                mek.message?.reactionMessage;
+
+            if (isBotId || isProtocol) {
+
+                // DELETE DETECTED MESSAGE
+                await delay(500);
+
+                await kaya.sendMessage(from, {
+                    delete: mek.key
+                }).catch(() => {});
+
+                const metadata = await kaya.groupMetadata(from).catch(() => null);
+
+                const participant = metadata?.participants?.find(
+                    p => p.id === sender
+                );
+
+                // ADMINS EXEMPT
+                if (participant?.admin || participant?.isSuperAdmin) return;
+
+                // ======================================
+                // KICK MODE
+                // ======================================
+
+                if (mode === 'kick') {
+                    await delay(1200);
+
+                    await kaya.groupParticipantsUpdate(
+                        from,
+                        [sender],
+                        'remove'
+                    ).catch(() => {});
+
+                    await kaya.sendMessage(from, {
+                        text: `🚫 @${sender.split('@')[0]} *${getString(ownerId, 'antiBotKickedMsg')}*`,
+                        mentions: [sender]
+                    });
+
+                // ======================================
+                // WARN MODE
+                // ======================================
+
+                } else if (mode === 'warn') {
+                    const currentWarns = getSetting(
+                        ownerId,
+                        `warn_bot_${sender}`,
+                        0,
+                        groupId
+                    );
+
+                    const newWarns = currentWarns + 1;
+
+                    setSetting(
+                        ownerId,
+                        `warn_bot_${sender}`,
+                        newWarns,
+                        groupId
+                    );
+
+                    // REMOVE AFTER FOUR WARNINGS
+                    if (newWarns >= 4) {
+                        await delay(1200);
+
+                        await kaya.groupParticipantsUpdate(
+                            from,
+                            [sender],
+                            'remove'
+                        ).catch(() => {});
+
+                        await kaya.sendMessage(from, {
+                            text: `🚫 @${sender.split('@')[0]} *${getString(ownerId, 'antiBotWarnKickMsg')}*`,
+                            mentions: [sender]
+                        });
+
+                        setSetting(
+                            ownerId,
+                            `warn_bot_${sender}`,
+                            0,
+                            groupId
+                        );
+
+                    } else {
+                        await kaya.sendMessage(from, {
+                            text:
+                                `⚠️ *${getString(ownerId, 'antiBotAlertTitle')}*\n` +
+                                `• *${getString(ownerId, 'antiBotUserLabel')} :* @${sender.split('@')[0]}\n` +
+                                `• *${getString(ownerId, 'antiBotWarnLabel')} :* ${newWarns}/4`,
+                            mentions: [sender]
+                        });
+                    }
+                }
+            }
+
+        } catch (err) {
+            console.error('❌ AntiBot detection error:', err);
+        }
     }
-  }
 };
