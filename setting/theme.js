@@ -25,7 +25,7 @@ export function boxMessage(title, content, icon = '📌') {
     const formattedTitle = toSmallCaps(title);
     
     const header = `${icon} *${formattedTitle}*`;
-    const divider = `───────────────`;
+    const divider = `─────────`;
     const formattedContent = content.trim();
 
     return `${header}\n${divider}\n${formattedContent}\n${divider}`;
