@@ -1,7 +1,7 @@
-
 import fs from 'fs';
 import path from 'path';
 import { getBotName, sendWithBotImage, BOT_VERSION } from '../setting/botAssets.js';
+import { getContextInfo } from '../setting/contextInfo.js';
 import { getSetting } from '../setting.js';
 import checkAdminOrOwner from '../setting/checkAdminOrOwner.js';
 import { toSmallCaps, boxMessage } from '../setting/theme.js';
@@ -233,7 +233,8 @@ export default {
                 {
                     caption,
                     footer: '\u200B',
-                    interactiveButtons: buildMenuButtons(cats)
+                    interactiveButtons: buildMenuButtons(cats),
+                    contextInfo: getContextInfo(mek.sender)
                 },
                 { quoted: mek }
             );
@@ -253,7 +254,8 @@ export default {
                         'error',
                         'An error occurred while generating the menu.',
                         '❌'
-                    )
+                    ),
+                    contextInfo: getContextInfo(mek.sender)
                 },
                 { quoted: mek }
             );
@@ -374,7 +376,8 @@ export default {
                                 'error',
                                 `Choose a number between 0 and ${cats.length}.`,
                                 '❌'
-                            )
+                            ),
+                            contextInfo: getContextInfo(mek.sender)
                         },
                         { quoted: mek }
                     );
@@ -430,7 +433,8 @@ export default {
                 ownerId,
                 {
                     caption,
-                    footer: '\u200B'
+                    footer: '\u200B',
+                    contextInfo: getContextInfo(mek.sender)
                 },
                 { quoted: mek }
             );
