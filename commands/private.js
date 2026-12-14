@@ -1,99 +1,241 @@
 
-// ==================== commands/private.js ====================
+ // ==================== commands/private.js ====================
+
 import { setSetting } from '../setting.js';
-import { usageBox, successBox, errorBox, boxMessage } from '../setting/theme.js';
+import {
+    successBox,
+    errorBox,
+    boxMessage
+} from '../setting/theme.js';
 import { getString } from '../setting/language.js';
 
-// ==================== BOUTONS INTERACTIFS ====================
-function buildButtons(prefix) {
-  const c = `${prefix}private`;
+// ==================== REPLY SYSTEM ====================
 
-  return [{
-    name: "single_select",
-    buttonParamsJson: JSON.stringify({
-      title: "🔐 Private Mode Options",
-      sections: [{
-        title: "Choose an action",
-        rows: [
-          {
-            id: `${c} on`,
-            title: "🟢 ON",
-            description: "Activate private mode"
-          },
-          {
-            id: `${c} off`,
-            title: "🔴 OFF",
-            description: "Deactivate private mode"
-          }
-        ]
-      }]
-    })
-  }];
+const pending = new Map();
+const TTL = 10 * 60 * 1000;
+
+function prune() {
+    const now = Date.now();
+
+    for (const [key, value] of pending) {
+        if (value.expires < now) {
+            pending.delete(key);
+        }
+    }
 }
 
-export default {
-  name: 'private',
-  description: 'Set this bot instance to private mode',
-  category: 'Owner',
-  ownerOnly: true,
+function getStanzaId(mek) {
+    return (
+        mek?.msg?.contextInfo?.stanzaId ||
+        mek?.message?.extendedTextMessage?.contextInfo?.stanzaId ||
+        mek?.message?.imageMessage?.contextInfo?.stanzaId ||
+        mek?.message?.videoMessage?.contextInfo?.stanzaId ||
+        mek?.message?.documentMessage?.contextInfo?.stanzaId ||
+        mek?.message?.audioMessage?.contextInfo?.stanzaId ||
+        mek?.message?.stickerMessage?.contextInfo?.stanzaId ||
+        mek?.message?.interactiveResponseMessage?.contextInfo?.stanzaId ||
+        mek?.message?.templateButtonReplyMessage?.contextInfo?.stanzaId ||
+        mek?.message?.buttonsResponseMessage?.contextInfo?.stanzaId ||
+        null
+    );
+}
 
-  async execute(kaya, mek, from, args, prefix) {
-    try {
-      // Nettoyage de l'ID du bot pour obtenir uniquement la partie numérique
-      const botId = kaya.user?.id ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
-      const rawAction = args[0]?.toLowerCase();
+// ==================== SETTINGS ====================
 
-      // 🔄 MAPPING DES SOUS-COMMANDES SELON LA LANGUE (FR/EN)
-      const actionMap = {
-          "on": "on",
-          "oui": "on",
-          "yes": "on",
-          "1": "on",
+function getBotId(kaya) {
+    return kaya.user?.id
+        ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '')
+        : '';
+}
 
-          "off": "off",
-          "non": "off",
-          "no": "off",
-          "0": "off"
-      };
+// ==================== ACTION MAP ====================
 
-      const action = actionMap[rawAction];
+function getAction(rawAction) {
+    const actionMap = {
+        on: 'on',
+        yes: 'on',
+        oui: 'on',
+        '1': 'on',
 
-      if (!rawAction || !action) {
-        const usageContent =
-          `${getString(botId, 'privateUsageLabel')}:\n` +
-          `• \`${prefix}private on / oui\` (${getString(botId, 'privateOnDesc')})\n` +
-          `• \`${prefix}private off / non\` (${getString(botId, 'privateOffDesc')})`;
+        off: 'off',
+        no: 'off',
+        non: 'off',
+        '2': 'off'
+    };
 
-        try {
-          return await kaya.sendMessage(from, {
-            text: boxMessage(getString(botId, 'privateMenuTitle'), usageContent, '🔐'),
-            footer: 'Kaya-MD',
-            interactiveButtons: buildButtons(prefix)
-          }, { quoted: mek });
-        } catch (buttonError) {
-          console.error('❌ private buttons error:', buttonError);
+    return actionMap[rawAction?.trim().toLowerCase()];
+}
 
-          return await kaya.sendMessage(from, {
-            text: boxMessage(getString(botId, 'privateMenuTitle'), usageContent, '🔐')
-          }, { quoted: mek });
-        }
-      }
+// ==================== OWNER VERIFICATION ====================
 
-      const isPrivate = action === 'on';
-      // Le réglage est sauvegardé spécifiquement pour cet ID de bot dans son dossier racine
-      setSetting(botId, 'privateMode', isPrivate);
-
-      const statusText = isPrivate ? getString(botId, 'mode_on') : getString(botId, 'mode_off');
-      const successText = `${getString(botId, 'privateSuccessText')} : *${statusText}*`;
-
-      await kaya.sendMessage(from, {
-        text: successBox(successText)
-      }, { quoted: mek });
-
-    } catch (err) {
-      console.error('❌ private.js error:', err);
-      const botId = kaya.user?.id ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
-      return await kaya.sendMessage(from, { text: errorBox(getString(botId, 'privateError')) }, { quoted: mek });
+function isBotOwner(kaya, mek, botId) {
+    if (mek.key?.fromMe === true) {
+        return true;
     }
-  }
+
+    const sender = mek.sender || '';
+
+    if (!sender || !botId) {
+        return false;
+    }
+
+    const senderNumber = sender
+        .split('@')[0]
+        .split(':')[0]
+        .replace(/[^0-9]/g, '');
+
+    return senderNumber === botId;
+}
+
+// ==================== APPLY ACTION ====================
+
+async function applyAction(kaya, mek, from, action, botId) {
+    const isPrivate = action === 'on';
+
+    await setSetting(botId, 'privateMode', isPrivate);
+
+    const statusText = isPrivate
+        ? getString(botId, 'mode_on')
+        : getString(botId, 'mode_off');
+
+    const successText =
+        `${getString(botId, 'privateSuccessText')} : *${statusText}*`;
+
+    await kaya.sendMessage(
+        from,
+        {
+            text: successBox(successText)
+        },
+        { quoted: mek }
+    );
+}
+
+// ==================== COMMAND ====================
+
+export default {
+    name: 'private',
+    description: 'Set this bot instance to private mode',
+    category: 'Owner',
+    ownerOnly: true,
+
+    async execute(kaya, mek, from, args, prefix) {
+        try {
+            const botId = getBotId(kaya);
+            const rawAction = args[0]?.toLowerCase();
+            const action = getAction(rawAction);
+
+            // ==================== MENU ====================
+
+            if (!rawAction || !action) {
+                prune();
+
+                const usageContent =
+                    `${getString(botId, 'privateUsageLabel')}:\n\n` +
+                    `1. 🟢 ON\n` +
+                    `2. 🔴 OFF\n\n` +
+                    `Reply with 1 or 2.\n\n` +
+                    `• \`${prefix}private on / yes\`\n` +
+                    `• \`${prefix}private off / no\``;
+
+                const sent = await kaya.sendMessage(
+                    from,
+                    {
+                        text: boxMessage(
+                            getString(botId, 'privateMenuTitle'),
+                            usageContent,
+                            '🔐'
+                        )
+                    },
+                    { quoted: mek }
+                );
+
+                if (sent?.key?.id) {
+                    pending.set(sent.key.id, {
+                        from,
+                        expires: Date.now() + TTL
+                    });
+                }
+
+                return;
+            }
+
+            // ==================== DIRECT ACTION ====================
+
+            await applyAction(
+                kaya,
+                mek,
+                from,
+                action,
+                botId
+            );
+
+        } catch (err) {
+            console.error('❌ private.js error:', err);
+
+            const botId = getBotId(kaya);
+
+            return await kaya.sendMessage(
+                from,
+                {
+                    text: errorBox(
+                        getString(botId, 'privateError')
+                    )
+                },
+                { quoted: mek }
+            );
+        }
+    },
+
+    // ==================== HANDLE REPLY ====================
+
+    async handleReply(kaya, mek, from, body, ownerId) {
+        try {
+            prune();
+
+            const stanzaId = getStanzaId(mek);
+
+            if (!stanzaId) return false;
+
+            const entry = pending.get(stanzaId);
+
+            if (!entry) return false;
+
+            if (entry.expires < Date.now()) {
+                pending.delete(stanzaId);
+                return false;
+            }
+
+            if (entry.from !== from) return false;
+
+            const action = getAction(body);
+
+            if (!action) return false;
+
+            // ==================== OWNER CHECK ====================
+
+            const botId = getBotId(kaya);
+
+            if (!isBotOwner(kaya, mek, botId)) {
+                return false;
+            }
+
+            // ==================== EXECUTE ====================
+
+            await applyAction(
+                kaya,
+                mek,
+                from,
+                action,
+                botId
+            );
+
+            pending.delete(stanzaId);
+
+            return true;
+
+        } catch (err) {
+            console.error('❌ private reply error:', err);
+            return false;
+        }
+    }
 };

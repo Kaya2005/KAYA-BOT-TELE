@@ -1,57 +1,56 @@
 
 // ==================== commands/welcome.js ====================
+
 import fs from 'fs';
 import path from 'path';
 import { getContextInfo } from '../setting/contextInfo.js';
 import checkAdminOrOwner from '../setting/checkAdminOrOwner.js';
 import { getSetting, setSetting } from '../setting.js';
 
-// ==================== BOUTONS INTERACTIFS ====================
-function buildButtons(prefix) {
-    const c = `${prefix}welcome`;
+// ==================== REPLY SYSTEM ====================
 
-    return [{
-        name: 'single_select',
-        buttonParamsJson: JSON.stringify({
-            title: '👋 Welcome Options',
-            sections: [{
-                title: 'Choose an action',
-                rows: [
-                    {
-                        id: `${c} on`,
-                        title: '🟢 ON',
-                        description: 'Activer Welcome pour ce groupe'
-                    },
-                    {
-                        id: `${c} off`,
-                        title: '🔴 OFF',
-                        description: 'Désactiver Welcome pour ce groupe'
-                    },
-                    {
-                        id: `${c} all`,
-                        title: '🌍 ALL ON',
-                        description: 'Activer Welcome dans tous les groupes'
-                    },
-                    {
-                        id: `${c} all off`,
-                        title: '⛔ ALL OFF',
-                        description: 'Désactiver Welcome globalement'
-                    },
-                    {
-                        id: `${c} status`,
-                        title: '📊 STATUS',
-                        description: 'Voir les paramètres actuels'
-                    }
-                ]
-            }]
-        })
-    }];
+const pending = new Map();
+const TTL = 10 * 60 * 1000;
+
+function prune() {
+    const now = Date.now();
+
+    for (const [key, value] of pending) {
+        if (value.expires < now) {
+            pending.delete(key);
+        }
+    }
 }
+
+function getStanzaId(mek) {
+    return (
+        mek?.msg?.contextInfo?.stanzaId ||
+        mek?.message?.extendedTextMessage?.contextInfo?.stanzaId ||
+        mek?.message?.imageMessage?.contextInfo?.stanzaId ||
+        mek?.message?.videoMessage?.contextInfo?.stanzaId ||
+        mek?.message?.documentMessage?.contextInfo?.stanzaId ||
+        mek?.message?.audioMessage?.contextInfo?.stanzaId ||
+        mek?.message?.interactiveResponseMessage?.contextInfo?.stanzaId ||
+        mek?.message?.templateButtonReplyMessage?.contextInfo?.stanzaId ||
+        mek?.message?.buttonsResponseMessage?.contextInfo?.stanzaId ||
+        null
+    );
+}
+
+// ==================== CACHE ====================
 
 const welcomeCache = new Set();
 
-const delayMs = (ms) =>
+const delayMs = ms =>
     new Promise(resolve => setTimeout(resolve, ms));
+
+// ==================== SETTINGS ====================
+
+function getOwnerId(kaya) {
+    return kaya.user?.id
+        ? kaya.user.id.split(':')[0]
+        : '';
+}
 
 async function ensureWelcomeInitialized(ownerId) {
     try {
@@ -61,7 +60,6 @@ async function ensureWelcomeInitialized(ownerId) {
             false
         );
 
-        // Si déjà initialisé au moins une fois, on ne réactive JAMAIS automatiquement
         if (initialized) {
             return;
         }
@@ -79,7 +77,7 @@ async function ensureWelcomeInitialized(ownerId) {
         );
 
         console.log(
-            `[WELCOME] Première initialisation pour ${ownerId} : welcomeAll = ON`
+            `[WELCOME] First initialization for ${ownerId}: welcomeAll = ON`
         );
 
     } catch (e) {
@@ -89,6 +87,134 @@ async function ensureWelcomeInitialized(ownerId) {
         );
     }
 }
+
+// ==================== ACTIONS ====================
+
+function getAction(rawAction) {
+    const actionMap = {
+        on: 'on',
+        yes: 'on',
+        oui: 'on',
+        '1': 'on',
+
+        off: 'off',
+        no: 'off',
+        non: 'off',
+        '2': 'off',
+
+        all: 'all',
+        '3': 'all',
+
+        'all off': 'alloff',
+        '4': 'alloff',
+
+        status: 'status',
+        '5': 'status'
+    };
+
+    return actionMap[rawAction?.toLowerCase()];
+}
+
+async function applyAction(kaya, mek, from, action, ownerId) {
+    const groupId = from.split('@')[0];
+
+    const contextInfo = getContextInfo(
+        mek.sender
+    );
+
+    if (action === 'on') {
+        await setSetting(
+            ownerId,
+            'welcomeEnabled',
+            true,
+            groupId
+        );
+
+        return kaya.sendMessage(from, {
+            text: '✅ Welcome enabled for this group.',
+            contextInfo
+        }, { quoted: mek });
+    }
+
+    if (action === 'off') {
+        await setSetting(
+            ownerId,
+            'welcomeEnabled',
+            false,
+            groupId
+        );
+
+        await setSetting(
+            ownerId,
+            'welcomeAll',
+            'off'
+        );
+
+        return kaya.sendMessage(from, {
+            text: '❌ Welcome disabled completely (Local & Global off).',
+            contextInfo
+        }, { quoted: mek });
+    }
+
+    if (action === 'all') {
+        await setSetting(
+            ownerId,
+            'welcomeAll',
+            'on'
+        );
+
+        return kaya.sendMessage(from, {
+            text: '✅ Welcome enabled globally for all your groups.',
+            contextInfo
+        }, { quoted: mek });
+    }
+
+    if (action === 'alloff') {
+        await setSetting(
+            ownerId,
+            'welcomeAll',
+            'off'
+        );
+
+        return kaya.sendMessage(from, {
+            text: '❌ Welcome disabled globally for all your groups.',
+            contextInfo
+        }, { quoted: mek });
+    }
+
+    if (action === 'status') {
+        const isLocalEnabled = getSetting(
+            ownerId,
+            'welcomeEnabled',
+            false,
+            groupId
+        );
+
+        const isAll = getSetting(
+            ownerId,
+            'welcomeAll',
+            'off'
+        );
+
+        const initialized = getSetting(
+            ownerId,
+            'welcomeInitialized',
+            false
+        );
+
+        return kaya.sendMessage(from, {
+            text:
+`📊 *WELCOME STATUS*
+
+Local: ${isLocalEnabled ? 'ON' : 'OFF'}
+Global (All): ${String(isAll).toUpperCase()}
+Initialized: ${initialized ? 'YES' : 'NO'}`,
+            contextInfo
+        }, { quoted: mek });
+    }
+}
+
+// ==================== COMMAND ====================
 
 export default {
 
@@ -105,258 +231,80 @@ export default {
 
     ownerOnly: true,
 
-    async execute(
-        kaya,
-        mek,
-        from,
-        args,
-        prefix
-    ) {
-
+    async execute(kaya, mek, from, args, prefix) {
         try {
-
-            const status =
-                await checkAdminOrOwner(
-                    kaya,
-                    from,
-                    mek.sender
-                );
-
-            if (!status.isBotOwner) {
-
-                return kaya.sendMessage(
-                    from,
-                    {
-                        text: '❌ Owner Only',
-                        contextInfo:
-                            getContextInfo(
-                                mek.sender
-                            )
-                    },
-                    {
-                        quoted: mek
-                    }
-                );
-            }
-
-            const ownerId =
-                kaya.user.id
-                    .split(':')[0];
-
-            const groupId =
-                from.split('@')[0];
-
-            await ensureWelcomeInitialized(
-                ownerId
+            const status = await checkAdminOrOwner(
+                kaya,
+                from,
+                mek.sender
             );
 
-            const action =
-                args
-                    .map(a =>
-                        a.toLowerCase()
-                    )
-                    .join(' ');
+            if (!status.isBotOwner) {
+                return kaya.sendMessage(from, {
+                    text: '❌ Owner Only',
+                    contextInfo: getContextInfo(mek.sender)
+                }, { quoted: mek });
+            }
 
-            if (!action) {
+            const ownerId = getOwnerId(kaya);
+
+            await ensureWelcomeInitialized(ownerId);
+
+            const rawAction = args
+                .map(a => a.toLowerCase())
+                .join(' ');
+
+            const action = getAction(rawAction);
+
+            // ==================== MENU ====================
+
+            if (!rawAction || !action) {
+                prune();
 
                 const menuText =
 `⚙️ *WELCOME SETTINGS*
 
+1. 🟢 ON
+2. 🔴 OFF
+3. 🌍 ALL ON
+4. ⛔ ALL OFF
+5. 📊 STATUS
+
+Reply with 1, 2, 3, 4 or 5.
+
+*Direct commands:*
 ${prefix}welcome on
 ${prefix}welcome off
 ${prefix}welcome all
 ${prefix}welcome all off
 ${prefix}welcome status`;
 
-                try {
-                    return await kaya.sendMessage(
-                        from,
-                        {
-                            text: menuText,
-                            footer: 'Kaya-MD',
-                            interactiveButtons: buildButtons(prefix),
-                            contextInfo:
-                                getContextInfo(
-                                    mek.sender
-                                )
-                        },
-                        {
-                            quoted: mek
-                        }
-                    );
+                const sent = await kaya.sendMessage(from, {
+                    text: menuText,
+                    contextInfo: getContextInfo(mek.sender)
+                }, { quoted: mek });
 
-                } catch (buttonError) {
-                    console.error(
-                        '❌ welcome buttons error:',
-                        buttonError
-                    );
-
-                    return kaya.sendMessage(
+                if (sent?.key?.id) {
+                    pending.set(sent.key.id, {
                         from,
-                        {
-                            text: menuText,
-                            contextInfo:
-                                getContextInfo(
-                                    mek.sender
-                                )
-                        },
-                        {
-                            quoted: mek
-                        }
-                    );
+                        expires: Date.now() + TTL
+                    });
                 }
+
+                return;
             }
 
-            if (action === 'on') {
+            // ==================== DIRECT ACTION ====================
 
-                await setSetting(
-                    ownerId,
-                    'welcomeEnabled',
-                    true,
-                    groupId
-                );
-
-                return kaya.sendMessage(
-                    from,
-                    {
-                        text:
-                            '✅ Welcome enabled for this group.',
-                        contextInfo:
-                            getContextInfo(
-                                mek.sender
-                            )
-                    },
-                    {
-                        quoted: mek
-                    }
-                );
-            }
-
-            if (action === 'off') {
-
-                await setSetting(
-                    ownerId,
-                    'welcomeEnabled',
-                    false,
-                    groupId
-                );
-
-                await setSetting(
-                    ownerId,
-                    'welcomeAll',
-                    'off'
-                );
-
-                return kaya.sendMessage(
-                    from,
-                    {
-                        text:
-                            '❌ Welcome disabled completely (Local & Global off).',
-                        contextInfo:
-                            getContextInfo(
-                                mek.sender
-                            )
-                    },
-                    {
-                        quoted: mek
-                    }
-                );
-            }
-
-            if (action === 'all') {
-
-                await setSetting(
-                    ownerId,
-                    'welcomeAll',
-                    'on'
-                );
-
-                return kaya.sendMessage(
-                    from,
-                    {
-                        text:
-                            '✅ Welcome enabled globally for all your groups.',
-                        contextInfo:
-                            getContextInfo(
-                                mek.sender
-                            )
-                    },
-                    {
-                        quoted: mek
-                    }
-                );
-            }
-
-            if (action === 'all off') {
-
-                await setSetting(
-                    ownerId,
-                    'welcomeAll',
-                    'off'
-                );
-
-                return kaya.sendMessage(
-                    from,
-                    {
-                        text:
-                            '❌ Welcome disabled globally for all your groups.',
-                        contextInfo:
-                            getContextInfo(
-                                mek.sender
-                            )
-                    },
-                    {
-                        quoted: mek
-                    }
-                );
-            }
-
-            if (action === 'status') {
-
-                const isLocalEnabled =
-                    getSetting(
-                        ownerId,
-                        'welcomeEnabled',
-                        false,
-                        groupId
-                    );
-
-                const isAll =
-                    getSetting(
-                        ownerId,
-                        'welcomeAll',
-                        'off'
-                    );
-
-                const initialized =
-                    getSetting(
-                        ownerId,
-                        'welcomeInitialized',
-                        false
-                    );
-
-                return kaya.sendMessage(
-                    from,
-                    {
-                        text:
-`📊 *WELCOME STATUS*
-
-Local: ${isLocalEnabled ? 'ON' : 'OFF'}
-Global (All): ${String(isAll).toUpperCase()}
-Initialized: ${initialized ? 'YES' : 'NO'}`,
-                        contextInfo:
-                            getContextInfo(
-                                mek.sender
-                            )
-                    },
-                    {
-                        quoted: mek
-                    }
-                );
-            }
+            await applyAction(
+                kaya,
+                mek,
+                from,
+                action,
+                ownerId
+            );
 
         } catch (e) {
-
             console.error(
                 'Welcome command error:',
                 e
@@ -364,13 +312,73 @@ Initialized: ${initialized ? 'YES' : 'NO'}`,
         }
     },
 
-    async participantUpdate(
-        kaya,
-        update
-    ) {
+    // ==================== HANDLE REPLY ====================
 
+    async handleReply(kaya, mek, from, body) {
         try {
+            prune();
 
+            const stanzaId = getStanzaId(mek);
+
+            if (!stanzaId) return false;
+
+            const entry = pending.get(stanzaId);
+
+            if (!entry) return false;
+
+            if (entry.expires < Date.now()) {
+                pending.delete(stanzaId);
+                return false;
+            }
+
+            if (entry.from !== from) {
+                return false;
+            }
+
+            const action = getAction(body.trim());
+
+            if (!action) {
+                return false;
+            }
+
+            const status = await checkAdminOrOwner(
+                kaya,
+                from,
+                mek.sender
+            );
+
+            if (!status.isBotOwner) {
+                return false;
+            }
+
+            const ownerId = getOwnerId(kaya);
+
+            await ensureWelcomeInitialized(ownerId);
+
+            await applyAction(
+                kaya,
+                mek,
+                from,
+                action,
+                ownerId
+            );
+
+            return true;
+
+        } catch (e) {
+            console.error(
+                'Welcome reply error:',
+                e
+            );
+
+            return false;
+        }
+    },
+
+    // ==================== PARTICIPANT UPDATE ====================
+
+    async participantUpdate(kaya, update) {
+        try {
             if (
                 update.action !== 'add' &&
                 update.action !== 'invite'
@@ -378,128 +386,86 @@ Initialized: ${initialized ? 'YES' : 'NO'}`,
                 return;
             }
 
-            const from =
-                update.id;
+            const from = update.id;
 
-            const groupId =
-                from.split('@')[0];
+            const groupId = from.split('@')[0];
 
-            const ownerId =
-                kaya.user.id
-                    .split(':')[0];
+            const ownerId = getOwnerId(kaya);
 
-            await ensureWelcomeInitialized(
-                ownerId
+            await ensureWelcomeInitialized(ownerId);
+
+            const isAll = getSetting(
+                ownerId,
+                'welcomeAll',
+                'off'
             );
-
-            const isAll =
-                getSetting(
-                    ownerId,
-                    'welcomeAll',
-                    'off'
-                );
 
             let isEnabled = false;
 
             if (isAll === 'on') {
-
                 isEnabled = true;
-
             } else {
-
-                isEnabled =
-                    getSetting(
-                        ownerId,
-                        'welcomeEnabled',
-                        false,
-                        groupId
-                    );
+                isEnabled = getSetting(
+                    ownerId,
+                    'welcomeEnabled',
+                    false,
+                    groupId
+                );
             }
 
             if (!isEnabled) {
                 return;
             }
 
-            const metadata =
-                await kaya
-                    .groupMetadata(from)
-                    .catch(() => ({}));
+            const metadata = await kaya
+                .groupMetadata(from)
+                .catch(() => ({}));
 
             const groupName =
-                metadata.subject ||
-                'this group';
+                metadata.subject || 'this group';
 
-            const memberCount =
-                metadata.participants
-                    ? metadata
-                        .participants
-                        .length
-                    : 0;
+            const memberCount = metadata.participants
+                ? metadata.participants.length
+                : 0;
 
-            const creationDate =
-                metadata.creation
-                    ? new Date(
-                        metadata.creation *
-                        1000
-                    ).toLocaleDateString(
-                        'en-GB',
-                        {
-                            timeZone:
-                                'Africa/Lubumbashi'
-                        }
-                    )
-                    : 'Unknown';
+            const creationDate = metadata.creation
+                ? new Date(
+                    metadata.creation * 1000
+                ).toLocaleDateString(
+                    'en-GB',
+                    {
+                        timeZone: 'Africa/Lubumbashi'
+                    }
+                )
+                : 'Unknown';
 
-            for (
-                const user
-                of update.participants
-            ) {
-
-                const userId =
-                    typeof user === 'string'
-                        ? user
-                        : user.id;
+            for (const user of update.participants) {
+                const userId = typeof user === 'string'
+                    ? user
+                    : user.id;
 
                 if (!userId) {
                     continue;
                 }
 
-                if (
-                    welcomeCache.has(
-                        userId
-                    )
-                ) {
+                if (welcomeCache.has(userId)) {
                     continue;
                 }
 
-                welcomeCache.add(
-                    userId
-                );
+                welcomeCache.add(userId);
 
-                setTimeout(
-                    () => {
-                        welcomeCache.delete(
-                            userId
-                        );
-                    },
-                    30000
-                );
+                setTimeout(() => {
+                    welcomeCache.delete(userId);
+                }, 30000);
 
                 const randomDelay =
-                    Math.floor(
-                        Math.random() *
-                        1000
-                    ) + 4000;
+                    Math.floor(Math.random() * 1000) + 4000;
 
-                await delayMs(
-                    randomDelay
-                );
+                await delayMs(randomDelay);
 
-                const userNumber =
-                    userId.split('@')[0];
+                const userNumber = userId.split('@')[0];
 
-                const userTag =
-                    `@${userNumber}`;
+                const userTag = `@${userNumber}`;
 
                 const welcomeMessage =
 `🎉 Welcome to ${groupName} !
@@ -509,42 +475,56 @@ Initialized: ${initialized ? 'YES' : 'NO'}`,
 ╭▰▰▰▰▰▰▰◈
 ┆❏ ᴜsᴇʀɴᴀᴍᴇ : ${userTag}
 ╰▰▰▰▰▰▰▰◈
-вoт: https://t.me/kayatech2
+вoт: https://kaya-bot.netlify.app/
 `.trim();
 
                 const sendPayload = {
-                    mentions: [
-                        userId
-                    ],
+                    mentions: [userId],
 
-                    contextInfo:
-                        getContextInfo(
-                            ownerId +
-                            '@s.whatsapp.net'
-                        )
+                    contextInfo: getContextInfo(
+                        ownerId + '@s.whatsapp.net'
+                    )
                 };
 
-                // 1. Essayer de récupérer la photo de profil de la personne
+                // Try to get the user's profile picture
                 let profilePicUrl = null;
+
                 try {
-                    profilePicUrl = await kaya.profilePictureUrl(userId, 'image');
+                    profilePicUrl = await kaya.profilePictureUrl(
+                        userId,
+                        'image'
+                    );
                 } catch (err) {
-                    // Ignoré si l'utilisateur n'a pas de photo ou confidentialité activée
+                    // Ignore if the user has no profile picture
                 }
 
                 if (profilePicUrl) {
-                    sendPayload.image = { url: profilePicUrl };
+                    sendPayload.image = {
+                        url: profilePicUrl
+                    };
+
                     sendPayload.caption = welcomeMessage;
+
                 } else {
-                    // 2. Fallback sur le logo local sécurisé si la photo de profil est introuvable
+                    // Fallback to the local logo
                     let logoBuffer = null;
+
                     try {
-                        const logoPath = path.join(process.cwd(), 'setting', 'logo.png');
+                        const logoPath = path.join(
+                            process.cwd(),
+                            'setting',
+                            'logo.png'
+                        );
+
                         if (fs.existsSync(logoPath)) {
                             logoBuffer = fs.readFileSync(logoPath);
                         }
+
                     } catch (logoErr) {
-                        console.error('[WELCOME] Erreur lecture logo local :', logoErr);
+                        console.error(
+                            '[WELCOME] Local logo read error:',
+                            logoErr
+                        );
                     }
 
                     if (logoBuffer) {
@@ -555,7 +535,7 @@ Initialized: ${initialized ? 'YES' : 'NO'}`,
                     }
                 }
 
-                // Envoi normal sans reply
+                // Send welcome message
                 await kaya.sendMessage(
                     from,
                     sendPayload
@@ -563,7 +543,6 @@ Initialized: ${initialized ? 'YES' : 'NO'}`,
             }
 
         } catch (e) {
-
             console.error(
                 'Welcome participantUpdate error:',
                 e

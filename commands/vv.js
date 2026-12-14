@@ -1,113 +1,276 @@
 // ==================== commands/vv.js ====================
+
 import { downloadContentFromMessage } from '@whiskeysockets/baileys';
 import { usageBox, errorBox } from '../setting/theme.js';
 import { getString } from '../setting/language.js';
+import { getViewOnce } from '../setting/viewOnceCache.js';
 
-/**
- * Extrait le média (image ou vidéo) depuis :
- * 1. Le message cité (réponse à une photo/vidéo vue unique ou normale)
- * 2. Ou le message courant si applicable
- */
-function extractViewOnceMedia(mek) {
-  const quoted = mek?.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-  const candidateContainers = [quoted, mek?.message].filter(Boolean);
+// ==================== MESSAGE WRAPPERS ====================
 
-  for (const container of candidateContainers) {
-    // Cas 1 : Wrappers explicites View Once (Baileys v6/v7)
-    const voInner =
-      container?.viewOnceMessage?.message ||
-      container?.viewOnceMessageV2?.message ||
-      container?.viewOnceMessageV2Extension?.message;
+const WRAPPER_KEYS = [
+    'ephemeralMessage',
+    'viewOnceMessage',
+    'viewOnceMessageV2',
+    'viewOnceMessageV2Extension',
+    'documentWithCaptionMessage'
+];
 
-    if (voInner?.imageMessage) {
-      return { mediaMsg: voInner.imageMessage, type: 'image' };
-    }
-    if (voInner?.videoMessage) {
-      return { mediaMsg: voInner.videoMessage, type: 'video' };
+// ==================== UNWRAP MESSAGE ====================
+
+function unwrapMessage(message) {
+    let current = message;
+    let depth = 0;
+
+    while (current && depth < 15) {
+        depth++;
+
+        let found = false;
+
+        for (const key of WRAPPER_KEYS) {
+            if (current[key]?.message) {
+                current = current[key].message;
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) break;
     }
 
-    // Cas 2 : Flag viewOnce directement sur imageMessage ou videoMessage
-    if (container?.imageMessage?.viewOnce) {
-      return { mediaMsg: container.imageMessage, type: 'image' };
-    }
-    if (container?.videoMessage?.viewOnce) {
-      return { mediaMsg: container.videoMessage, type: 'video' };
-    }
-
-    // Cas 3 : Fallback si l'utilisateur répond à une image/vidéo classique avec .vv
-    if (container?.imageMessage) {
-      return { mediaMsg: container.imageMessage, type: 'image' };
-    }
-    if (container?.videoMessage) {
-      return { mediaMsg: container.videoMessage, type: 'video' };
-    }
-  }
-
-  return null;
+    return current;
 }
+
+// ==================== FIND CONTEXT INFO ====================
+
+function findContextInfo(object, depth = 0, visited = new Set()) {
+    if (!object || typeof object !== 'object' || depth > 10) {
+        return null;
+    }
+
+    if (visited.has(object)) return null;
+    visited.add(object);
+
+    if (object.contextInfo?.quotedMessage) {
+        return object.contextInfo;
+    }
+
+    // Recherche dans les types de messages courants (extendedTextMessage, etc.)
+    for (const value of Object.values(object)) {
+        if (value && typeof value === 'object' && value.contextInfo?.quotedMessage) {
+            return value.contextInfo;
+        }
+    }
+
+    for (const key of WRAPPER_KEYS) {
+        const nested = object[key]?.message;
+
+        if (nested) {
+            const result = findContextInfo(nested, depth + 1, visited);
+            if (result) return result;
+        }
+    }
+
+    return null;
+}
+
+function getQuotedMessage(mek) {
+    const contextInfo =
+        findContextInfo(mek?.message) ||
+        findContextInfo(mek?.msg);
+
+    if (contextInfo?.quotedMessage) {
+        return contextInfo.quotedMessage;
+    }
+
+    // Compatibilité avec le sérialiseur smsg()
+    if (mek?.msg?.contextInfo?.quotedMessage) {
+        return mek.msg.contextInfo.quotedMessage;
+    }
+
+    if (mek?.quoted) {
+        return mek.quoted;
+    }
+
+    return null;
+}
+
+// ==================== EXTRACT MEDIA ====================
+
+function extractMedia(message, depth = 0, visited = new Set()) {
+    if (
+        !message ||
+        typeof message !== 'object' ||
+        depth > 15 ||
+        visited.has(message)
+    ) {
+        return null;
+    }
+
+    visited.add(message);
+
+    const container = unwrapMessage(message);
+
+    if (!container) return null;
+
+    if (container.imageMessage) {
+        return { mediaMsg: container.imageMessage, type: 'image' };
+    }
+
+    if (container.videoMessage) {
+        return { mediaMsg: container.videoMessage, type: 'video' };
+    }
+
+    for (const key of WRAPPER_KEYS) {
+        const nested = container[key]?.message;
+
+        if (nested) {
+            const result = extractMedia(nested, depth + 1, visited);
+            if (result) return result;
+        }
+    }
+
+    return null;
+}
+
+// ==================== EXTRACT VIEW ONCE MEDIA ====================
+
+function extractViewOnceMedia(mek) {
+    // 1) Cache (média sauvegardé à la réception, clés intactes)
+    const ctx = findContextInfo(mek?.message) || findContextInfo(mek?.msg);
+    const cached = getViewOnce(ctx?.stanzaId);
+
+    if (cached) return cached;
+
+    // 2) Fallback : média présent dans le message cité
+    const quoted = getQuotedMessage(mek);
+
+    if (!quoted) return null;
+
+    return extractMedia(quoted);
+}
+
+// ==================== STREAM TO BUFFER ====================
 
 async function streamToBuffer(stream) {
-  const chunks = [];
-  for await (const chunk of stream) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  return Buffer.concat(chunks);
+    const chunks = [];
+
+    for await (const chunk of stream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+
+    return Buffer.concat(chunks);
 }
 
+// ==================== COMMAND ====================
+
 export default {
-  name: 'vv',
-  aliases: ['viewonce', 'vo'],
-  description: 'Open and resend a view-once photo or video',
-  category: 'Tools',
-  ownerOnly: false,
+    name: 'vv',
+    aliases: ['viewonce', 'vo'],
+    description: 'Open and resend a view-once photo or video',
+    category: 'Tools',
+    ownerOnly: false,
 
-  async execute(kaya, mek, from, args, prefix) {
-    const ownerId = kaya.user?.id
-      ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '')
-      : '';
+    async execute(kaya, mek, from, args, prefix) {
+        const ownerId = kaya.user?.id
+            ? kaya.user.id.split(':')[0].replace(/[^0-9]/g, '')
+            : '';
 
-    try {
-      const extracted = extractViewOnceMedia(mek);
+        try {
+            // ==========================
+            // GET QUOTED MEDIA
+            // ==========================
 
-      if (!extracted) {
-        return await kaya.sendMessage(from, {
-          text: usageBox(prefix, 'vv', '<reply to view-once media>')
-        }, { quoted: mek });
-      }
+            const extracted = extractViewOnceMedia(mek);
 
-      const { mediaMsg, type } = extracted;
-      const stream = await downloadContentFromMessage(mediaMsg, type);
-      const buffer = await streamToBuffer(stream);
+            if (!extracted) {
+                return await kaya.sendMessage(from, {
+                    text: usageBox(prefix, 'vv', '<reply to view-once media>')
+                }, { quoted: mek });
+            }
 
-      const originalCaption = mediaMsg.caption?.trim();
-      const caption = originalCaption
-        ? `🔓 *View Once*\n\n${originalCaption}`
-        : '🔓 *View Once*';
+            const { mediaMsg, type } = extracted;
 
-      if (type === 'image') {
-        return await kaya.sendMessage(from, {
-          image: buffer,
-          caption
-        }, { quoted: mek });
-      }
+            // ==========================
+            // CHECK MEDIA DATA
+            // ==========================
 
-      if (type === 'video') {
-        return await kaya.sendMessage(from, {
-          video: buffer,
-          caption,
-          mimetype: mediaMsg.mimetype || 'video/mp4'
-        }, { quoted: mek });
-      }
+            if (
+                !mediaMsg ||
+                !mediaMsg.mediaKey ||
+                (!mediaMsg.url && !mediaMsg.directPath)
+            ) {
+                console.error(
+                    '[VV DEBUG] Media structure:',
+                    JSON.stringify({
+                        type,
+                        hasUrl: Boolean(mediaMsg?.url),
+                        hasDirectPath: Boolean(mediaMsg?.directPath),
+                        hasMediaKey: Boolean(mediaMsg?.mediaKey),
+                        mimetype: mediaMsg?.mimetype
+                    }, null, 2)
+                );
 
-    } catch (err) {
-      console.error('❌ vv.js error:', err);
-      const errMsg = getString
-        ? getString(ownerId, 'vvError')
-        : 'Impossible de récupérer le média à vue unique.';
+                throw new Error('View-once media is incomplete or unavailable');
+            }
 
-      return await kaya.sendMessage(from, {
-        text: errorBox(errMsg || 'Impossible de récupérer le média à vue unique.')
-      }, { quoted: mek });
+            // ==========================
+            // DOWNLOAD MEDIA
+            // ==========================
+
+            const stream = await downloadContentFromMessage(mediaMsg, type);
+            const buffer = await streamToBuffer(stream);
+
+            if (!buffer || buffer.length === 0) {
+                throw new Error('Downloaded media is empty');
+            }
+
+            // ==========================
+            // CAPTION
+            // ==========================
+
+            const originalCaption = mediaMsg.caption?.trim();
+
+            const caption = originalCaption
+                ? `🔓 *View Once*\n\n${originalCaption}`
+                : '🔓 *View Once*';
+
+            // ==========================
+            // RESEND
+            // ==========================
+
+            if (type === 'image') {
+                return await kaya.sendMessage(from, {
+                    image: buffer,
+                    caption
+                }, { quoted: mek });
+            }
+
+            if (type === 'video') {
+                return await kaya.sendMessage(from, {
+                    video: buffer,
+                    caption,
+                    mimetype: mediaMsg.mimetype || 'video/mp4'
+                }, { quoted: mek });
+            }
+
+        } catch (err) {
+            console.error('❌ vv.js error:', err);
+
+            let errMsg = 'Unable to retrieve the view-once media.';
+
+            try {
+                const translated = getString(ownerId, 'vvError');
+
+                if (translated && translated !== 'vvError') {
+                    errMsg = translated;
+                }
+            } catch {
+                // Default error message
+            }
+
+            return await kaya.sendMessage(from, {
+                text: errorBox(errMsg)
+            }, { quoted: mek });
+        }
     }
-  }
 };
