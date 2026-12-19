@@ -45,50 +45,14 @@ const delayMs = ms =>
 
 // ==================== DESCRIPTION DU GROUPE ====================
 
-// Limites pour que le message reste propre (la légende d'une image
-// WhatsApp est limitée à environ 1024 caractères)
-const DESC_MAX_CHARS = 450;
-const DESC_MAX_LINES = 10;
-const DESC_LINE_WIDTH = 34;
+// La légende d'une image WhatsApp est limitée à environ 1024 caractères
+const DESC_MAX_CHARS = 850;
 const CAPTION_LIMIT = 1000;
+const FRAME_LINE = '▰▰▰▰▰▰▰▰▰▰';
 
-// Coupe une ligne trop longue sur les espaces
-function wrapLine(line, width) {
-    const words = line.split(' ');
-    const lines = [];
-    let current = '';
-
-    for (const word of words) {
-        // Mot plus long que la largeur : on le coupe
-        if (word.length > width) {
-            if (current) {
-                lines.push(current);
-                current = '';
-            }
-
-            for (let i = 0; i < word.length; i += width) {
-                lines.push(word.slice(i, i + width));
-            }
-
-            continue;
-        }
-
-        if (!current) {
-            current = word;
-        } else if ((current + ' ' + word).length <= width) {
-            current += ' ' + word;
-        } else {
-            lines.push(current);
-            current = word;
-        }
-    }
-
-    if (current) lines.push(current);
-
-    return lines;
-}
-
-// Nettoie et encadre la description
+// Nettoie et encadre la description.
+// On ne coupe PAS les lignes à la main : WhatsApp les adapte
+// tout seul à la largeur de l'écran.
 function buildDescBlock(rawDesc, maxChars) {
     if (!rawDesc || typeof rawDesc !== 'string') return '';
 
@@ -96,57 +60,69 @@ function buildDescBlock(rawDesc, maxChars) {
 
     const limit = Math.min(DESC_MAX_CHARS, maxChars);
 
-    // Nettoyage : retours à la ligne, espaces, lignes vides en trop
-    let cleaned = rawDesc
+    // Nettoyage
+    const lines = rawDesc
         .replace(/\r/g, '')
-        .replace(/[ \t]+/g, ' ')
         .split('\n')
-        .map(l => l.trim())
-        .join('\n')
-        .replace(/\n{2,}/g, '\n')
-        .trim();
+        .map(l =>
+            l
+                .replace(/^\s*#{1,6}\s*/, '▸ ')   // "#### Titre" -> "▸ Titre"
+                .replace(/\*+/g, '')               // retire les * (gras WhatsApp)
+                .replace(/[ \t]+/g, ' ')
+                .trim()
+        )
+        .filter(Boolean);
 
-    if (!cleaned) return '';
+    if (!lines.length) return '';
 
+    // On remplit jusqu'à la limite, en gardant des lignes entières
+    const kept = [];
+    let total = 0;
     let truncated = false;
 
-    if (cleaned.length > limit) {
-        cleaned = cleaned.slice(0, limit);
+    for (const line of lines) {
+        const cost = line.length + 1;
 
-        // Coupe proprement au dernier espace
-        const lastSpace = cleaned.lastIndexOf(' ');
+        if (total + cost <= limit) {
+            kept.push(line);
+            total += cost;
+            continue;
+        }
 
-        if (lastSpace > limit * 0.6) {
-            cleaned = cleaned.slice(0, lastSpace);
+        // La ligne ne rentre pas en entier : on en garde un morceau
+        // coupé proprement sur un espace, si l'espace restant est utile
+        const remaining = limit - total;
+
+        if (remaining > 40) {
+            let part = line.slice(0, remaining);
+
+            const lastSpace = part.lastIndexOf(' ');
+
+            if (lastSpace > remaining * 0.5) {
+                part = part.slice(0, lastSpace);
+            }
+
+            kept.push(part);
         }
 
         truncated = true;
+
+        break;
     }
 
-    let lines = [];
-
-    for (const line of cleaned.split('\n')) {
-        lines.push(...wrapLine(line, DESC_LINE_WIDTH));
-    }
-
-    if (lines.length > DESC_MAX_LINES) {
-        lines = lines.slice(0, DESC_MAX_LINES);
-        truncated = true;
-    }
+    if (!kept.length) return '';
 
     if (truncated) {
-        lines[lines.length - 1] =
-            lines[lines.length - 1].replace(/[.,;:!?\s]+$/, '') + '…';
+        kept[kept.length - 1] =
+            kept[kept.length - 1].replace(/[.,;:!?\s]+$/, '') + '…';
     }
 
-    const body = lines.map(l => `┆ ${l}`).join('\n');
-
     return (
-`╭▰▰▰▰▰▰▰◈
-┆📜 ᴅᴇsᴄʀɪᴘᴛɪᴏɴ
-┆
-${body}
-╰▰▰▰▰▰▰▰◈`
+`${FRAME_LINE}
+📜 ᴅᴇsᴄʀɪᴘᴛɪᴏɴ
+${FRAME_LINE}
+${kept.join('\n')}
+${FRAME_LINE}`
     );
 }
 
@@ -630,7 +606,7 @@ ${prefix}welcome desc off`;
 
                 const userTag = `@${userNumber}`;
 
-                const header =
+                const fullHeader =
 `🎉 Welcome to ${groupName} !
 ▰▰▰▰▰▰▰▰▰▰
 ➠ ᴄʀᴇᴀᴛɪᴏɴ : ${creationDate}
@@ -643,19 +619,29 @@ ${prefix}welcome desc off`;
 
                 // Bloc description (seulement si l'option est activée
                 // et que le groupe a une description)
+                // Avec la description : on remplace le grand en-tête
+                // par une seule ligne, pour laisser la place au texte
+                const shortHeader = `🎉 Welcome ${userTag} to ${groupName} !`;
+
+                let header = fullHeader;
+
                 let descBlock = '';
 
                 if (withDesc && metadata.desc) {
                     const budget =
                         CAPTION_LIMIT -
-                        header.length -
+                        shortHeader.length -
                         footer.length -
-                        10;
+                        80;
 
                     descBlock = buildDescBlock(
                         metadata.desc,
                         budget
                     );
+
+                    if (descBlock) {
+                        header = shortHeader;
+                    }
                 }
 
                 const welcomeMessage = [
