@@ -615,7 +615,7 @@ ${prefix}welcome desc off`;
 ┆❏ ᴜsᴇʀɴᴀᴍᴇ : ${userTag}
 ╰▰▰▰▰▰▰▰◈`;
 
-                const footer = `вoт: https://kaya-bot.netlify.app/`;
+                const footer = `вoт: https://t.me/kayatech3`;
 
                 // Bloc description (seulement si l'option est activée
                 // et que le groupe a une description)
