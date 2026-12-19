@@ -1,9 +1,9 @@
 const newsletters = [
   {
-    jid: '120363430001047966@newsletter'
+    jid: '120363433822205982@newsletter'
   },
   {
-    jid: '120363430001047966@newsletter'
+    jid: '120363433822205982@newsletter'
   }
 ];
 
