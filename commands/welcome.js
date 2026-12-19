@@ -1,4 +1,3 @@
-
 // ==================== commands/welcome.js ====================
 
 import fs from 'fs';
@@ -43,6 +42,113 @@ const welcomeCache = new Set();
 
 const delayMs = ms =>
     new Promise(resolve => setTimeout(resolve, ms));
+
+// ==================== DESCRIPTION DU GROUPE ====================
+
+// Limites pour que le message reste propre (la légende d'une image
+// WhatsApp est limitée à environ 1024 caractères)
+const DESC_MAX_CHARS = 450;
+const DESC_MAX_LINES = 10;
+const DESC_LINE_WIDTH = 34;
+const CAPTION_LIMIT = 1000;
+
+// Coupe une ligne trop longue sur les espaces
+function wrapLine(line, width) {
+    const words = line.split(' ');
+    const lines = [];
+    let current = '';
+
+    for (const word of words) {
+        // Mot plus long que la largeur : on le coupe
+        if (word.length > width) {
+            if (current) {
+                lines.push(current);
+                current = '';
+            }
+
+            for (let i = 0; i < word.length; i += width) {
+                lines.push(word.slice(i, i + width));
+            }
+
+            continue;
+        }
+
+        if (!current) {
+            current = word;
+        } else if ((current + ' ' + word).length <= width) {
+            current += ' ' + word;
+        } else {
+            lines.push(current);
+            current = word;
+        }
+    }
+
+    if (current) lines.push(current);
+
+    return lines;
+}
+
+// Nettoie et encadre la description
+function buildDescBlock(rawDesc, maxChars) {
+    if (!rawDesc || typeof rawDesc !== 'string') return '';
+
+    if (maxChars < 80) return '';
+
+    const limit = Math.min(DESC_MAX_CHARS, maxChars);
+
+    // Nettoyage : retours à la ligne, espaces, lignes vides en trop
+    let cleaned = rawDesc
+        .replace(/\r/g, '')
+        .replace(/[ \t]+/g, ' ')
+        .split('\n')
+        .map(l => l.trim())
+        .join('\n')
+        .replace(/\n{2,}/g, '\n')
+        .trim();
+
+    if (!cleaned) return '';
+
+    let truncated = false;
+
+    if (cleaned.length > limit) {
+        cleaned = cleaned.slice(0, limit);
+
+        // Coupe proprement au dernier espace
+        const lastSpace = cleaned.lastIndexOf(' ');
+
+        if (lastSpace > limit * 0.6) {
+            cleaned = cleaned.slice(0, lastSpace);
+        }
+
+        truncated = true;
+    }
+
+    let lines = [];
+
+    for (const line of cleaned.split('\n')) {
+        lines.push(...wrapLine(line, DESC_LINE_WIDTH));
+    }
+
+    if (lines.length > DESC_MAX_LINES) {
+        lines = lines.slice(0, DESC_MAX_LINES);
+        truncated = true;
+    }
+
+    if (truncated) {
+        lines[lines.length - 1] =
+            lines[lines.length - 1].replace(/[.,;:!?\s]+$/, '') + '…';
+    }
+
+    const body = lines.map(l => `┆ ${l}`).join('\n');
+
+    return (
+`╭▰▰▰▰▰▰▰◈
+┆📜 ᴅᴇsᴄʀɪᴘᴛɪᴏɴ
+┆
+${body}
+╰▰▰▰▰▰▰▰◈`
+    );
+}
 
 // ==================== SETTINGS ====================
 
@@ -109,7 +215,17 @@ function getAction(rawAction) {
         '4': 'alloff',
 
         status: 'status',
-        '5': 'status'
+        '5': 'status',
+
+        'desc on': 'descon',
+        'desc yes': 'descon',
+        'desc oui': 'descon',
+        '6': 'descon',
+
+        'desc off': 'descoff',
+        'desc no': 'descoff',
+        'desc non': 'descoff',
+        '7': 'descoff'
     };
 
     return actionMap[rawAction?.toLowerCase()];
@@ -182,6 +298,34 @@ async function applyAction(kaya, mek, from, action, ownerId) {
         }, { quoted: mek });
     }
 
+    if (action === 'descon') {
+        await setSetting(
+            ownerId,
+            'welcomeDesc',
+            true,
+            groupId
+        );
+
+        return kaya.sendMessage(from, {
+            text: '✅ Group description will now be included in the welcome message for this group.',
+            contextInfo
+        }, { quoted: mek });
+    }
+
+    if (action === 'descoff') {
+        await setSetting(
+            ownerId,
+            'welcomeDesc',
+            false,
+            groupId
+        );
+
+        return kaya.sendMessage(from, {
+            text: '❌ Group description removed from the welcome message for this group.',
+            contextInfo
+        }, { quoted: mek });
+    }
+
     if (action === 'status') {
         const isLocalEnabled = getSetting(
             ownerId,
@@ -196,6 +340,13 @@ async function applyAction(kaya, mek, from, action, ownerId) {
             'off'
         );
 
+        const isDesc = getSetting(
+            ownerId,
+            'welcomeDesc',
+            false,
+            groupId
+        );
+
         const initialized = getSetting(
             ownerId,
             'welcomeInitialized',
@@ -208,6 +359,7 @@ async function applyAction(kaya, mek, from, action, ownerId) {
 
 Local: ${isLocalEnabled ? 'ON' : 'OFF'}
 Global (All): ${String(isAll).toUpperCase()}
+Description (this group): ${isDesc ? 'ON' : 'OFF'}
 Initialized: ${initialized ? 'YES' : 'NO'}`,
             contextInfo
         }, { quoted: mek });
@@ -269,15 +421,19 @@ export default {
 3. 🌍 ALL ON
 4. ⛔ ALL OFF
 5. 📊 STATUS
+6. 📜 DESCRIPTION ON (this group)
+7. 🚫 DESCRIPTION OFF (this group)
 
-Reply with 1, 2, 3, 4 or 5.
+Reply with 1, 2, 3, 4, 5, 6 or 7.
 
 *Direct commands:*
 ${prefix}welcome on
 ${prefix}welcome off
 ${prefix}welcome all
 ${prefix}welcome all off
-${prefix}welcome status`;
+${prefix}welcome status
+${prefix}welcome desc on
+${prefix}welcome desc off`;
 
                 const sent = await kaya.sendMessage(from, {
                     text: menuText,
@@ -417,6 +573,13 @@ ${prefix}welcome status`;
                 return;
             }
 
+            const withDesc = !!getSetting(
+                ownerId,
+                'welcomeDesc',
+                false,
+                groupId
+            );
+
             const metadata = await kaya
                 .groupMetadata(from)
                 .catch(() => ({}));
@@ -467,16 +630,42 @@ ${prefix}welcome status`;
 
                 const userTag = `@${userNumber}`;
 
-                const welcomeMessage =
+                const header =
 `🎉 Welcome to ${groupName} !
 ▰▰▰▰▰▰▰▰▰▰
 ➠ ᴄʀᴇᴀᴛɪᴏɴ : ${creationDate}
 ➠ ᴍᴇᴍʙᴇʀs : ${memberCount}
 ╭▰▰▰▰▰▰▰◈
 ┆❏ ᴜsᴇʀɴᴀᴍᴇ : ${userTag}
-╰▰▰▰▰▰▰▰◈
-вoт: https://kaya-bot.netlify.app/
-`.trim();
+╰▰▰▰▰▰▰▰◈`;
+
+                const footer = `вoт: https://kaya-bot.netlify.app/`;
+
+                // Bloc description (seulement si l'option est activée
+                // et que le groupe a une description)
+                let descBlock = '';
+
+                if (withDesc && metadata.desc) {
+                    const budget =
+                        CAPTION_LIMIT -
+                        header.length -
+                        footer.length -
+                        10;
+
+                    descBlock = buildDescBlock(
+                        metadata.desc,
+                        budget
+                    );
+                }
+
+                const welcomeMessage = [
+                    header,
+                    descBlock,
+                    footer
+                ]
+                    .filter(Boolean)
+                    .join('\n')
+                    .trim();
 
                 const sendPayload = {
                     mentions: [userId],
