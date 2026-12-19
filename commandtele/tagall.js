@@ -101,7 +101,7 @@ export default function setupTagAll(bot) {
                 reply_to_message_id: ctx.message?.message_id,
                 reply_markup: {
                     inline_keyboard: [
-                        [{ text: '𝙺𝙰𝚈𝙰 𝙱𝙾𝚃 | 𝙲𝙰𝙽𝙰𝙻', url: 'https://t.me/kayatech2' }]
+                        [{ text: '𝙺𝙰𝚈𝙰 𝙱𝙾𝚃 | 𝙲𝙰𝙽𝙰𝙻', url: 'https://t.me/kayatech3' }]
                     ]
                 }
             });

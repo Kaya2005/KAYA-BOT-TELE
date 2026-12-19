@@ -180,7 +180,7 @@ export default function setupWelcome(bot) {
                 } catch (photoErr) {}
 
                 const keyboardMarkup = {
-                    inline_keyboard: [[{ text: '𝙺𝙰𝚈𝙰 𝙱𝙾𝚃 | 𝙲𝙰𝙽𝙰𝙻', url: 'https://t.me/kayatech2' }]]
+                    inline_keyboard: [[{ text: '𝙺𝙰𝚈𝙰 𝙱𝙾𝚃 | 𝙲𝙰𝙽𝙰𝙻', url: 'https://t.me/kayatech3' }]]
                 };
 
                 try {
