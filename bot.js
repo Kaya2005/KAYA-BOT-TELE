@@ -29,7 +29,7 @@ const pairingFolder = path.join(__dirname, './richstore/pairing');
 
 const REQUIRED_CHANNELS = [
     '-1004382661386', // 𝚉𝙾𝙽𝙴 〽️𝙲𝙷𝙰𝚃
-    '@kayatech2',
+    '@kayatech3',
     '@society243'
 ];
 
@@ -1521,7 +1521,7 @@ bot.command(
                                 {
                                     text: t.btnChannel,
                                     url:
-                                        'https://t.me/kayatech2'
+                                        'https://t.me/kayatech3'
                                 }
                             ],
 
