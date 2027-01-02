@@ -15,8 +15,8 @@ export default {
                 return await kaya.sendMessage(from, {
                     text: boxMessage(
                         'GET GROUP ID',
-                        `Usage:\n${prefix}getgcid <link_group>\n\n` +
-                        `Exemple:\n${prefix}getgcid https://chat.whatsapp.com/XXXXXXXX`,
+                        `Usage:\n${prefix}getgcid <group_invite_link>\n\n` +
+                        `Example:\n${prefix}getgcid https://chat.whatsapp.com/XXXXXXXX`,
                         '🔎'
                     )
                 }, { quoted: mek });
@@ -28,7 +28,7 @@ export default {
 
             if (!match) {
                 return await kaya.sendMessage(from, {
-                    text: errorBox('Lien WhatsApp invalide.')
+                    text: errorBox('Invalid WhatsApp group invitation link.')
                 }, { quoted: mek });
             }
 
@@ -37,7 +37,7 @@ export default {
             if (typeof kaya.groupGetInviteInfo !== 'function') {
                 return await kaya.sendMessage(from, {
                     text: errorBox(
-                        'Cette version de Baileys ne supporte pas groupGetInviteInfo().'
+                        'Your Baileys version does not support groupGetInviteInfo().'
                     )
                 }, { quoted: mek });
             }
@@ -47,7 +47,7 @@ export default {
             if (!info?.id) {
                 return await kaya.sendMessage(from, {
                     text: errorBox(
-                        'Impossible de récupérer l’identifiant du groupe.'
+                        'Unable to retrieve the group ID.'
                     )
                 }, { quoted: mek });
             }
@@ -57,9 +57,9 @@ export default {
             return await kaya.sendMessage(from, {
                 text: successBox(
                     `GROUP INFORMATION\n\n` +
-                    `🏷️ Nom : ${info.subject || 'Inconnu'}\n` +
-                    `🆔 ID : ${groupId}\n\n` +
-                    
+                    `🏷️ Name: ${info.subject || 'Unknown'}\n` +
+                    `🆔 Group ID: ${groupId}\n\n` +
+                    `『 KAYA-MD 』`
                 )
             }, { quoted: mek });
 
@@ -68,7 +68,7 @@ export default {
 
             return await kaya.sendMessage(from, {
                 text: errorBox(
-                    'Impossible de récupérer les informations du groupe. Vérifie le lien et réessaie.'
+                    'Failed to retrieve group information. Check the invitation link and try again.'
                 )
             }, { quoted: mek });
         }
